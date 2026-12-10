@@ -10,7 +10,8 @@ export const planLoadKey = (scope, plan) => plan ? JSON.stringify([scope, plan.i
 export function useEntryContext(type, header, enabled = true, reuseDate = false) {
   const api = useApi();
   const key = header.plan_id ? JSON.stringify([entryScopeKey(header), header.plan_id]) : entryScopeKey(header);
-  const dateCache = useMemo(() => new Map(), [api, type]);
+  const cache = useMemo(() => ({ api, type, dates: new Map() }), [api, type]);
+  const dateCache = cache.dates;
   const [state, setState] = useState({ data: empty, key: "", loading: false, error: null });
   const generation = useRef(0), request = useRef(null);
   const lastFinished = useRef(null), scheduleNext = useRef(null);
@@ -21,13 +22,13 @@ export function useEntryContext(type, header, enabled = true, reuseDate = false)
     const version = ++generation.current;
     setState((old) => ({ ...old, loading: true, error: null }));
     const controller = new AbortController();
-    const promise = api.get("/entry/context", { params: { type, project_number: header.project_number,
+    const promise = cache.api.get("/entry/context", { params: { type: cache.type, project_number: header.project_number,
       task_number: header.task_number || "", crew_id: header.crew_id || "", date: header.date,
       ...(header.plan_id ? { plan_id: header.plan_id } : {}), ...(force ? { refresh: true } : {}) }, signal: controller.signal })
       .then(({ data }) => {
         if (version !== generation.current) return null;
         const at = Date.now();
-        const next = { data, api, key, project: header.project_number, at, loading: false, error: null };
+        const next = { data, cache, key, project: header.project_number, at, loading: false, error: null };
         lastFinished.current = { key, at };
         if (reuseDate) {
           dateCache.delete(key);
@@ -40,7 +41,7 @@ export function useEntryContext(type, header, enabled = true, reuseDate = false)
         if (version === generation.current) {
           lastFinished.current = null;
           dateCache.clear();
-          setState({ data: empty, api, key, loading: false, error: errMsg(error) });
+          setState({ data: empty, cache, key, loading: false, error: errMsg(error) });
         }
         return null;
       }).finally(() => {
@@ -51,7 +52,7 @@ export function useEntryContext(type, header, enabled = true, reuseDate = false)
       });
     request.current = { key, promise, controller, version };
     return promise;
-  }, [api, type, key, enabled, header.project_number, header.task_number, header.crew_id, header.date, header.plan_id, dateCache, reuseDate]);
+  }, [cache, key, enabled, header.project_number, header.task_number, header.crew_id, header.date, header.plan_id, dateCache, reuseDate]);
 
   useEffect(() => {
     if (!enabled) return undefined;
@@ -82,9 +83,9 @@ export function useEntryContext(type, header, enabled = true, reuseDate = false)
     };
   }, [refresh, key, enabled, header.project_number, header.date, dateCache]);
   const previous = dateCache.get(key);
-  const current = state.api === api && state.key === key ? state
+  const current = state.cache === cache && state.key === key ? state
     : previous && Date.now() - previous.at < FOCUS_COOLDOWN_MS ? previous : null;
-  const previousPickers = state.api === api && state.project === header.project_number && !state.error
+  const previousPickers = state.cache === cache && state.project === header.project_number && !state.error
     ? { task_options: state.data.task_options, crew_options: state.data.crew_options } : {};
   return { ...(current?.data || { ...empty, ...previousPickers }), loading: enabled && !!header.project_number && !!header.date && (!current || (current.loading && !current.at)),
     refreshing: !!(enabled && current?.at && current.loading), scope: header, error: current?.error || null,

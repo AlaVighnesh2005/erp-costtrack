@@ -56,6 +56,7 @@ export default function UsageEntry({ type }) {
 function UsageDay({ type, catalog, periodField, openWeek, openingWeek, visible, initialSelection, initialEntry }) {
   const { master, me } = useApp();
   const e = useEntry(type, initialSelection, initialEntry, visible);
+  const { setValidationReady, setContextToken } = e;
   const [planChoices, setPlanChoices] = useState({});
   const selection = entryScopeKey(e.header);
   const chosenPlan = planChoices[selection] || e.planId || (initialSelection && entryScopeKey(initialSelection) === selection ? initialSelection.plan_id : null);
@@ -106,8 +107,8 @@ function UsageDay({ type, catalog, periodField, openWeek, openingWeek, visible, 
   const pendingOracleSetup = context.integration?.required && (!context.integration.route_ready
     || rows.some((row) => !resources.find((resource) => resource.number === row.resource_number)?.oracle_mapping_ready));
   const canSubmit = canSave && !pendingOracleSetup;
-  useEffect(() => { e.setValidationReady(canSave); }, [e.setValidationReady, canSave]);
-  useEffect(() => { e.setContextToken(context.context_token || null); }, [e.setContextToken, context.context_token]);
+  useEffect(() => { setValidationReady(canSave); }, [setValidationReady, canSave]);
+  useEffect(() => { setContextToken(context.context_token || null); }, [setContextToken, context.context_token]);
 
 
   useEffect(() => {

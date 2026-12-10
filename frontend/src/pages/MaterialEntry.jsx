@@ -34,6 +34,7 @@ function MaterialDay({ catalog, periodField, openWeek, openingWeek, visible, ini
   const { master, me } = useApp();
   const showRates = me.role !== "foreman";
   const e = useEntry("material", initialSelection, initialEntry, visible);
+  const { setValidationReady, setContextToken } = e;
   const context = useEntryContext("material", e.header, visible);
   const scoped = workScopeReady(e.header);
   useRememberWork(me.user_id, "material", { ...e.header, period: "day" }, context, visible);
@@ -56,8 +57,8 @@ function MaterialDay({ catalog, periodField, openWeek, openingWeek, visible, ini
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectionKey]);
   const canSave = scoped && context.available && !catalog.error && e.lines.every((line) => items.some((item) => item.number === line.item_number));
-  useEffect(() => { e.setValidationReady(canSave); }, [e.setValidationReady, canSave]);
-  useEffect(() => { e.setContextToken(context.context_token || null); }, [e.setContextToken, context.context_token]);
+  useEffect(() => { setValidationReady(canSave); }, [setValidationReady, canSave]);
+  useEffect(() => { setContextToken(context.context_token || null); }, [setContextToken, context.context_token]);
 
   const qtyOverrun = e.lines.some((ln) => {
     const issued = Number(ln.qty_issued || 0);

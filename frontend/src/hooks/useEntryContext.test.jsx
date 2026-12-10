@@ -5,7 +5,7 @@ import { useEntryContext, useEntryProjects } from "./useEntryContext";
 const mockApi = { get: jest.fn() };
 jest.mock("@/lib/api", () => ({ useApi: () => mockApi, errMsg: error => error.message }));
 let root, host, result;
-function Harness({ header, reuseDate }) { result = useEntryContext("labor", header, true, reuseDate); return null; }
+function Harness({ header, reuseDate, type = "labor" }) { result = useEntryContext(type, header, true, reuseDate); return null; }
 function ProjectsHarness({ takeStartup }) { result = useEntryProjects(takeStartup); return null; }
 const header = project => ({ project_number: project, task_number: "A", crew_id: "", date: "2026-11-15" });
 const data = number => ({ resources: [{ number }], tasks: [], crews: [], messages: [], ready: true, source: "oracle" });
@@ -28,6 +28,22 @@ test("late project response cannot put another project's employees in the picker
   expect(result.resources.map(row => row.number)).toEqual(["9911"]);
   expect(result.available).toBe(true);
   expect(mockApi.get.mock.calls[0][1].signal.aborted).toBe(true);
+});
+
+test("changing entry type hides the previous type's resources for the same work date", async () => {
+  const equipment = deferred();
+  mockApi.get.mockResolvedValueOnce({ data: data("WORKER") }).mockReturnValueOnce(equipment.promise);
+  const selection = header("P1");
+  await act(async () => root.render(<Harness header={selection} reuseDate />));
+  expect(result.resources).toEqual([{ number: "WORKER" }]);
+
+  await act(async () => root.render(<Harness header={selection} reuseDate type="equipment" />));
+  expect(result.resources).toEqual([]);
+  expect(result.available).toBe(false);
+  expect(mockApi.get.mock.calls[1][1].params.type).toBe("equipment");
+
+  await act(async () => equipment.resolve({ data: data("ASSET") }));
+  expect(result.resources).toEqual([{ number: "ASSET" }]);
 });
 
 test("background refresh removes revoked workers and never overlaps a slow read", async () => {
