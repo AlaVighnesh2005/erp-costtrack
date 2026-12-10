@@ -1,0 +1,82 @@
+[
+  [
+    "GET projects",
+    200,
+    ""
+  ],
+  [
+    "DESCRIBE projects",
+    200,
+    ""
+  ],
+  [
+    "GET projects/{id}/child/Tasks",
+    200,
+    ""
+  ],
+  [
+    "DESCRIBE child/Tasks",
+    200,
+    ""
+  ],
+  [
+    "GET child/ProjectTeamMembers",
+    200,
+    ""
+  ],
+  [
+    "DESCRIBE child/ProjectTeamMembers",
+    200,
+    ""
+  ],
+  [
+    "GET unprocessedProjectCosts",
+    0,
+    "ReadTimeout"
+  ],
+  [
+    "DESCRIBE unprocessedProjectCosts",
+    200,
+    ""
+  ],
+  [
+    "GET projectCosts",
+    200,
+    ""
+  ],
+  [
+    "GET projectsUsers",
+    200,
+    ""
+  ],
+  [
+    "GET projectBudgets",
+    200,
+    ""
+  ],
+  [
+    "GET expenditureTypesLOV",
+    200,
+    ""
+  ],
+  [
+    "GET nonlaborResourcesLOV",
+    404,
+    ""
+  ],
+  [
+    "GET erpintegrations ESSJobStatusRF",
+    200,
+    ""
+  ],
+  [
+    "GET workers",
+    200,
+    ""
+  ],
+  [
+    "GET userAccounts",
+    200,
+    ""
+  ]
+]

@@ -8,6 +8,7 @@ from contextlib import asynccontextmanager
 import pytest
 from sqlalchemy import insert, select, text, func
 from sqlalchemy.sql.dml import Insert
+from sqlalchemy.sql.selectable import Join
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.schema import CreateTable
 
@@ -95,7 +96,11 @@ def test_seed_sql_and_sample_costs(monkeypatch):
 
         async def all(self, statement):
             statement.compile(dialect=postgresql.dialect())
-            table = statement.get_final_froms()[0].name
+            source = statement.get_final_froms()[0]
+            if isinstance(source, Join):
+                assert source.left.name == "transactions"
+                return []  # A fresh seed has no earlier material usage.
+            table = source.name
             return [] if table == "transactions" else self.rows.get(table, [])
 
     database = Recorder()
@@ -181,7 +186,8 @@ def test_erp_sync_upsert_preserves_master_ids(c, monkeypatch):
             assert entity == "projects"
             return [{"number": "00009805", "name": "Synced project", "client": "Test", "erp_id": 1234, "status": "Active"}]
 
-    monkeypatch.setattr(server, "get_adapter", lambda: Adapter())
+    monkeypatch.setattr(server, "oracle_creds", lambda member: ("sync-test-user", "fake-password"))
+    monkeypatch.setattr(server, "get_adapter", lambda **kwargs: Adapter())
     original = next(p for p in c["admin"].get("/master").json()["projects"] if p["number"] == "00009805")
     for _ in range(2):
         response = c["admin"].post("/erp/sync", {"entities": ["projects"]})
@@ -256,7 +262,11 @@ def test_existing_schema_upgrade_preserves_data_and_rate_history(local_client):
             await database.execute(insert(t.hour_types).values(id="weekend", resource_type="labor", code="WKD", order=3.5))
             assert await database.scalar(select(func.count()).select_from(t.rate_cards)) == 2
             assert (await database.one(select(t.hour_types).where(t.hour_types.c.id == "weekend")))["order"] == 3.5
-            assert await database.scalar(select(func.count()).select_from(t.schema_migrations)) == 1
+            applied = {row["id"] for row in await database.all(select(t.schema_migrations.c.id))}
+            assert {"002_master_data", "003_project_rosters", "004_cost_delivery", "005_weekly_entries", "006_custom_entry_ranges"} <= applied
+            assert await database.scalar(select(func.count()).select_from(t.oracle_team_assignment_attempts)) == 0
+            assert {"worker_id", "lease_until"} <= set(t.erp_batches.c.keys())
+            assert {"oracle_status", "oracle_final_reference", "check_batch_id"} <= set(t.cost_transactions.c.keys())
         finally:
             async with database.engine.begin() as connection:
                 await connection.execute(DropSchema(schema, cascade=True))
@@ -273,7 +283,8 @@ def test_erp_sync_records_conflict_without_overwriting_local_project(c, monkeypa
         async def pull(self, entity):
             return [{"number": "PRJ-1042", "name": "ERP replacement", "client": "Test", "erp_id": 9876}]
 
-    monkeypatch.setattr(server, "get_adapter", lambda: Adapter())
+    monkeypatch.setattr(server, "oracle_creds", lambda member: ("sync-test-user", "fake-password"))
+    monkeypatch.setattr(server, "get_adapter", lambda **kwargs: Adapter())
     original = next(p for p in c["admin"].get("/master").json()["projects"] if p["number"] == "PRJ-1042")
     assert c["admin"].post("/erp/sync", {"entities": ["projects"]}).status_code == 200
     saved = next(p for p in c["admin"].get("/master").json()["projects"] if p["number"] == "PRJ-1042")

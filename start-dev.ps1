@@ -24,7 +24,7 @@ foreach ($port in 8001, 3000) {
 
 # 1. Start Backend in a new window
 Write-Host "`n[1/2] Starting FastAPI Backend on http://127.0.0.1:8001..." -ForegroundColor Yellow
-Start-Process powershell -ArgumentList "-NoExit", "-Command", "cd '$projectPath'; .\.venv\Scripts\Activate.ps1; python -m uvicorn backend.server:app --host 127.0.0.1 --port 8001 --reload"
+Start-Process powershell -ArgumentList "-NoExit", "-Command", "cd '$projectPath'; .\.venv\Scripts\Activate.ps1; python -m uvicorn backend.server:app --host 127.0.0.1 --port 8001 --reload --reload-dir backend"
 
 # 2. Start Frontend in a new window
 Write-Host "[2/2] Starting React Frontend on http://localhost:3000..." -ForegroundColor Yellow

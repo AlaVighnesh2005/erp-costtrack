@@ -1,10 +1,15 @@
-import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
+import { useState, useEffect } from "react";
+import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { Show, SignIn, SignUp } from "@clerk/react";
 import { Toaster } from "@/components/ui/sonner";
 import ClerkAuthProvider from "@/components/auth/ClerkAuthProvider";
-import { AppProvider, useApp } from "@/context/AppContext";
-import Layout from "@/components/Layout";
-import { Loading } from "@/components/common";
+import OracleSignIn from "@/components/auth/OracleSignIn";
+import SignInPanel from "@/components/auth/SignInPanel";
+import { AppProvider, isEntryPath, isLightWorkspace, useApp } from "@/context/AppContext";
+import { clearOracleSession, errMsg, ORACLE_LOGIN_KEY, restoreOracleLogin } from "@/lib/api";
+import Layout, { pageLabel, pagePermission } from "@/components/Layout";
+import { LoadingPanel, PageLoading, WorkspaceOpening } from "@/components/LoadingState";
+import { Button } from "@/components/ui/button";
 import Dashboard from "@/pages/Dashboard";
 import Planning from "@/pages/Planning";
 import UsageEntry from "@/pages/UsageEntry";
@@ -18,20 +23,33 @@ import Users from "@/pages/Users";
 import Pending from "@/pages/Pending";
 import MasterData from "@/pages/MasterData";
 import MasterList from "@/pages/MasterList";
+import MyWork from "@/components/MyWork";
 
-const AuthShell = ({ children }) => (
-  <div className="cb-grid-bg flex min-h-screen">
-    <div className="relative hidden w-1/2 overflow-hidden lg:flex">
-      <img src="https://images.unsplash.com/photo-1575281923032-f40d94ef6160?crop=entropy&cs=srgb&fm=jpg&q=80&w=1400" alt="Construction site"
-        className="absolute inset-0 h-full w-full object-cover opacity-50" />
-      <div className="absolute inset-0 bg-gradient-to-t from-[#0B0F17] via-[#0B0F17]/60 to-transparent" />
-      <div className="relative mt-auto p-12">
-        <div className="cb-eyebrow mb-3">Edvenswa Technologies</div>
-        <h1 className="text-5xl font-extrabold tracking-tight">CostBridge</h1>
-        <p className="mt-3 max-w-md text-muted-foreground">Capture labor, equipment and material actuals at the site, validate against plan and budget, and post costed transactions to your ERP.</p>
-      </div>
+const AuthBrand = () => (
+  <div className="flex items-center gap-3">
+    <span className="cb-brand-mark size-10 text-sm" aria-hidden="true">CB</span>
+    <div>
+      <p className="text-xl font-bold leading-tight tracking-tight">CostBridge</p>
+      <p className="text-sm font-medium opacity-90">by Edvenswa</p>
     </div>
-    <div className="flex flex-1 items-center justify-center p-6">{children}</div>
+  </div>
+);
+
+const AuthShell = ({ children, signIn = false }) => (
+  <div className="grid min-h-dvh bg-background lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+    <aside className="cb-auth-photo hidden flex-col justify-between gap-20 p-10 text-white lg:flex xl:p-14">
+      <AuthBrand />
+      <div className="max-w-lg">
+        <p className="text-4xl font-bold leading-tight tracking-tight xl:text-5xl">Track your site costs</p>
+        <p className="mt-3 max-w-sm text-base leading-relaxed text-white/90">Record labor, equipment, and materials for review and Oracle Fusion project costing.</p>
+      </div>
+    </aside>
+    {signIn ? <SignInPanel>{children}</SignInPanel> : (
+      <main className="flex min-w-0 flex-col items-center justify-center px-4 py-6 sm:p-8">
+        <div className="mb-5 w-full max-w-md lg:hidden"><AuthBrand /></div>
+        <div className="flex w-full max-w-md justify-center">{children}</div>
+      </main>
+    )}
   </div>
 );
 
@@ -41,51 +59,139 @@ const Gate = ({ k, children }) => {
 };
 
 const Protected = () => {
-  const { me, master, error } = useApp();
-  if (error) return <div className="p-8 text-rose-400" data-testid="app-error">Could not load your account. Refresh to try again.</div>;
-  if (!me) return <Loading />;
+  const { me, master, masterComplete, masterError, reloadMaster, error, reloadAccount, can, ensureEntryProjects } = useApp();
+  const location = useLocation();
+  const entryPage = isEntryPath(location.pathname);
+  const permission = pagePermission(location.pathname);
+  const myWork = location.pathname.replace(/\/$/, "") === "/my-work";
+  const compactPage = entryPage || isLightWorkspace(location.pathname);
+  const forbidden = permission && !can(permission);
+  useEffect(() => {
+    if (!me || me.role === "pending" || forbidden) return;
+    if (entryPage || myWork) ensureEntryProjects?.();
+    if (!entryPage && !myWork && !masterComplete && !masterError) reloadMaster();
+  }, [me, forbidden, entryPage, myWork, masterComplete, masterError, reloadMaster, ensureEntryProjects]);
+  if (error) {
+    return (
+      <WorkspaceOpening message="Could not load your account" error={errMsg(error)}
+        action={(
+          <div className="flex flex-wrap gap-2">
+            <Button type="button" onClick={reloadAccount}>Retry</Button>
+            <Button type="button" variant="outline" onClick={() => {
+              clearOracleSession();
+              window.location.href = "/sign-in";
+            }}>Return to sign-in</Button>
+          </div>
+        )} />
+    );
+  }
+  if (!me) return <WorkspaceOpening />;
   if (me.role === "pending") return <Pending />;
-  if (!master) return <Loading />;
+  if (forbidden) return <Navigate to="/" replace />;
+  const waitingForMaster = !master || (!compactPage && !masterComplete);
+  const catalogError = masterError && "CostBridge couldn’t load the latest reference data.";
   return (
     <Layout>
-      <Routes>
-        <Route path="/" element={<Dashboard />} />
-        <Route path="/planning" element={<Gate k="planning"><Planning /></Gate>} />
-        <Route path="/labor" element={<Gate k="labor"><UsageEntry key="labor" type="labor" /></Gate>} />
-        <Route path="/equipment" element={<Gate k="equipment"><UsageEntry key="equipment" type="equipment" /></Gate>} />
-        <Route path="/material" element={<Gate k="material"><MaterialEntry /></Gate>} />
-        <Route path="/approvals" element={<Gate k="approvals"><Approvals /></Gate>} />
-        <Route path="/rate-cards" element={<Gate k="rates"><RateCards /></Gate>} />
-        <Route path="/setup" element={<Gate k="setup"><Setup /></Gate>} />
-        <Route path="/reports" element={<Gate k="reports"><Reports /></Gate>} />
-        <Route path="/erp" element={<Gate k="erp"><ErpSync /></Gate>} />
-        <Route path="/users" element={<Gate k="users"><Users /></Gate>} />
-        <Route path="/master" element={<Gate k="master"><MasterData /></Gate>} />
-        <Route path="/master/:entity" element={<Gate k="master"><MasterList /></Gate>} />
-        <Route path="*" element={<Navigate to="/" replace />} />
-      </Routes>
+      {waitingForMaster ? (
+        <PageLoading title={pageLabel(location.pathname)} message="Loading reference data…" error={catalogError} onRetry={reloadMaster} />
+      ) : (
+        <>
+          {catalogError && !entryPage && !myWork && <div className="mb-4"><LoadingPanel error={catalogError} onRetry={reloadMaster} /></div>}
+          <Routes>
+            <Route path="/" element={<Dashboard />} />
+            <Route path="/my-work" element={<MyWork />} />
+            <Route path="/planning" element={<Gate k="planning"><Planning key={location.search} /></Gate>} />
+            <Route path="/labor" element={<Gate k="labor"><UsageEntry key={"labor" + location.search} type="labor" /></Gate>} />
+            <Route path="/equipment" element={<Gate k="equipment"><UsageEntry key={"equipment" + location.search} type="equipment" /></Gate>} />
+            <Route path="/material" element={<Gate k="material"><MaterialEntry key={location.search} /></Gate>} />
+            <Route path="/approvals" element={<Gate k="approvals"><Approvals /></Gate>} />
+            <Route path="/rate-cards" element={<Gate k="rates"><RateCards /></Gate>} />
+            <Route path="/setup" element={<Gate k="setup"><Setup /></Gate>} />
+            <Route path="/reports" element={<Gate k="reports"><Reports /></Gate>} />
+            <Route path="/erp" element={<Gate k="erp"><ErpSync key={location.search} /></Gate>} />
+            <Route path="/users" element={<Gate k="users"><Users /></Gate>} />
+            <Route path="/master" element={<Gate k="master"><MasterData /></Gate>} />
+            <Route path="/master/:entity" element={<Gate k="master"><MasterList /></Gate>} />
+            <Route path="*" element={<Navigate to="/" replace />} />
+          </Routes>
+        </>
+      )}
     </Layout>
   );
 };
 
-function App() {
+function AppRoutes() {
+  const navigate = useNavigate();
+  const { pathname } = useLocation();
+  const [showClerk, setShowClerk] = useState(false);
+  const [oracleLogin, setOracleLogin] = useState(restoreOracleLogin);
+  const signInPage = pathname.startsWith("/sign-in");
+  const signUpPage = pathname.startsWith("/sign-up");
+  useEffect(() => {
+    const label = signInPage ? "Sign in" : signUpPage ? "Sign up" : pageLabel(pathname);
+    document.title = `${label} | CostBridge`;
+  }, [pathname, signInPage, signUpPage]);
+  useEffect(() => {
+    if (!oracleLogin) return undefined;
+    const onStorage = (event) => {
+      if (event.key !== ORACLE_LOGIN_KEY || event.newValue === oracleLogin) return;
+      if (event.newValue) window.location.reload();
+      else window.location.replace("/sign-in");
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, [oracleLogin]);
+  const showOracleSignIn = () => {
+    setShowClerk(false);
+    navigate("/sign-in", { replace: true });
+  };
+
   return (
-    <BrowserRouter>
-      <ClerkAuthProvider>
+      <ClerkAuthProvider bypass={!!oracleLogin || (!showClerk && signInPage)}
+        onBackToOracle={showOracleSignIn} signInPage={signInPage}>
         <Routes>
-          <Route path="/sign-in/*" element={<AuthShell><SignIn routing="path" path="/sign-in" signUpUrl="/sign-up" withSignUp /></AuthShell>} />
-          <Route path="/sign-up/*" element={<AuthShell><SignUp routing="path" path="/sign-up" signInUrl="/sign-in" /></AuthShell>} />
+          <Route path="/sign-in/*" element={
+            <AuthShell signIn>
+              {showClerk ? (
+                <div>
+                  <SignIn routing="path" path="/sign-in" signUpUrl="/sign-up" forceRedirectUrl="/my-work" withSignUp />
+                  <div className="mt-4 text-center">
+                    <Button variant="link"
+                      type="button"
+                      onClick={() => setShowClerk(false)}
+                    >
+                      Back to Oracle Fusion sign-in
+                    </Button>
+                  </div>
+                </div>
+              ) : (
+                <OracleSignIn
+                  onLoginSuccess={(login) => {
+                    setOracleLogin(login);
+                    navigate("/my-work", { replace: true });
+                  }}
+                  onSwitchToClerk={() => setShowClerk(true)}
+                />
+              )}
+            </AuthShell>
+          } />
+          <Route path="/sign-up/*" element={<AuthShell><SignUp routing="path" path="/sign-up" signInUrl="/sign-in" forceRedirectUrl="/my-work" /></AuthShell>} />
           <Route path="/*" element={
-            <>
-              <Show when="signed-in"><AppProvider><Protected /></AppProvider></Show>
-              <Show when="signed-out"><Navigate to="/sign-in" replace /></Show>
-            </>
+            oracleLogin ? (
+              <AppProvider><Protected /></AppProvider>
+            ) : (
+              <>
+                <Show when="signed-in"><AppProvider><Protected /></AppProvider></Show>
+                <Show when="signed-out"><Navigate to="/sign-in" replace /></Show>
+              </>
+            )
           } />
         </Routes>
-        <Toaster theme="dark" richColors position="top-right" />
+        <Toaster theme="light" richColors position="top-right" />
       </ClerkAuthProvider>
-    </BrowserRouter>
   );
 }
 
-export default App;
+export default function App() {
+  return <BrowserRouter><AppRoutes /></BrowserRouter>;
+}

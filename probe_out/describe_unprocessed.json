@@ -1,0 +1,2630 @@
+{
+  "Resources" : {
+    "unprocessedProjectCosts" : {
+      "discrColumnType" : false,
+      "usage" : "BusinessObject",
+      "attributes" : [ {
+        "name" : "UnprocessedTransactionReferenceId",
+        "type" : "integer",
+        "updatable" : false,
+        "mandatory" : true,
+        "queryable" : true,
+        "allowChanges" : "never",
+        "precision" : 18,
+        "hasDefaultValueExpression" : true,
+        "title" : "Unprocessed Transaction Reference",
+        "properties" : {
+          "fnd:GLOBALLY_UNIQUE" : "true"
+        },
+        "annotations" : {
+          "description" : "Identifier of the unprocessed cost."
+        }
+      }, {
+        "name" : "TransactionNumber",
+        "type" : "integer",
+        "updatable" : false,
+        "mandatory" : false,
+        "queryable" : true,
+        "allowChanges" : "never",
+        "precision" : 18,
+        "title" : "Transaction Number",
+        "annotations" : {
+          "description" : "Identifier of the project cost created from the unprocessed cost."
+        }
+      }, {
+        "name" : "FundsStatus",
+        "type" : "string",
+        "updatable" : false,
+        "mandatory" : false,
+        "queryable" : true,
+        "allowChanges" : "never",
+        "precision" : 80,
+        "title" : "Funds Status",
+        "controlType" : "combo",
+        "maxLength" : "80",
+        "properties" : {
+          "DISPLAYWIDTH" : "50"
+        },
+        "lov" : {
+          "attributeMap" : [ {
+            "source" : "Meaning",
+            "target" : "FundsStatus"
+          }, {
+            "source" : "LookupCode",
+            "target" : "FundsStatusCode",
+            "derived" : true
+          } ],
+          "displayAttributes" : [ "Meaning", "LookupCode" ]
+        },
+        "annotations" : {
+          "description" : "Status of funds check or funds reservation validation result. A list of valid values - Failed, Passed, and Warning - is defined in the lookup type PJC_XCC_STATUS. There is no default value while creating an unprocessed cost."
+        }
+      }, {
+        "name" : "FundsStatusCode",
+        "type" : "string",
+        "updatable" : false,
+        "mandatory" : false,
+        "queryable" : true,
+        "allowChanges" : "never",
+        "precision" : 30,
+        "title" : "Funds Status Code",
+        "maxLength" : "30",
+        "properties" : {
+          "DISPLAYHINT" : "Hide"
+        },
+        "annotations" : {
+          "description" : "Code that identifies the status of funds check or funds reservation validation result. A list of valid values - PJC_FAILED, PJC_PASSED, and PJC_WARNING - is defined in the lookup type PJC_XCC_STATUS. There is no default value while creating an unprocessed cost."
+        }
+      }, {
+        "name" : "ExpenditureBatch",
+        "type" : "string",
+        "updatable" : true,
+        "mandatory" : true,
+        "inputRequired" : true,
+        "queryable" : true,
+        "allowChanges" : "always",
+        "precision" : 200,
+        "title" : "Expenditure Batch",
+        "maxLength" : "200",
+        "annotations" : {
+          "description" : "Name of the expenditure batch to which the unprocessed cost belongs."
+        }
+      }, {
+        "name" : "BatchDescription",
+        "type" : "string",
+        "updatable" : true,
+        "mandatory" : false,
+        "queryable" : true,
+        "allowChanges" : "always",
+        "precision" : 250,
+        "title" : "Batch Description",
+        "maxLength" : "250",
+        "annotations" : {
+          "description" : "Description of the expenditure batch to which the unprocessed cost belongs."
+        }
+      }, {
+        "name" : "BusinessUnit",
+        "type" : "string",
+        "updatable" : true,
+        "mandatory" : false,
+        "queryable" : true,
+        "allowChanges" : "inCreate",
+        "precision" : 240,
+        "title" : "Business Unit",
+        "controlType" : "combo",
+        "maxLength" : "240",
+        "lov" : {
+          "attributeMap" : [ {
+            "source" : "Name",
+            "target" : "BusinessUnit"
+          }, {
+            "source" : "BusinessUnitId",
+            "target" : "BusinessUnitId",
+            "derived" : true
+          } ],
+          "displayAttributes" : [ "Name", "BusinessUnitId" ]
+        },
+        "annotations" : {
+          "description" : "Name of the expenditure business unit that incurred the unprocessed cost. You must enter a value for either this attribute or Business Unit ID but not both while creating an unprocessed cost."
+        }
+      }, {
+        "name" : "BusinessUnitId",
+        "type" : "integer",
+        "updatable" : true,
+        "mandatory" : true,
+        "inputRequired" : true,
+        "queryable" : true,
+        "allowChanges" : "inCreate",
+        "precision" : 18,
+        "title" : "Business Unit ID",
+        "annotations" : {
+          "description" : "Identifier of the expenditure business unit that incurred the unprocessed cost. You must enter a value for either this attribute or Business Unit but not both while creating an unprocessed cost."
+        }
+      }, {
+        "name" : "TransactionSource",
+        "type" : "string",
+        "updatable" : true,
+        "mandatory" : false,
+        "queryable" : true,
+        "allowChanges" : "inCreate",
+        "precision" : 240,
+        "title" : "Transaction Source",
+        "controlType" : "combo",
+        "maxLength" : "240",
+        "lov" : {
+          "attributeMap" : [ {
+            "source" : "UserTransactionSource",
+            "target" : "TransactionSource"
+          }, {
+            "source" : "TransactionSourceId",
+            "target" : "TransactionSourceId",
+            "derived" : true
+          } ],
+          "displayAttributes" : [ "UserTransactionSource" ]
+        },
+        "annotations" : {
+          "description" : "Name of the application in which the unprocessed cost was originally created. You must enter a value for either this attribute or Transaction Source ID but not both while creating an unprocessed cost."
+        }
+      }, {
+        "name" : "TransactionSourceId",
+        "type" : "integer",
+        "updatable" : true,
+        "mandatory" : false,
+        "queryable" : true,
+        "allowChanges" : "inCreate",
+        "precision" : 18,
+        "title" : "Transaction Source ID",
+        "annotations" : {
+          "description" : "Identifier of the application in which the unprocessed cost was originally created. You must enter a value for either this attribute or Transaction Source but not both while creating an unprocessed cost."
+        }
+      }, {
+        "name" : "Document",
+        "type" : "string",
+        "updatable" : true,
+        "mandatory" : false,
+        "queryable" : true,
+        "allowChanges" : "inCreate",
+        "precision" : 240,
+        "title" : "Document",
+        "controlType" : "combo",
+        "maxLength" : "240",
+        "lov" : {
+          "attributeMap" : [ {
+            "source" : "DocumentName",
+            "target" : "Document"
+          }, {
+            "source" : "DocumentId",
+            "target" : "DocumentId",
+            "derived" : true
+          } ],
+          "displayAttributes" : [ "DocumentName" ]
+        },
+        "annotations" : {
+          "description" : "Name of the document used to capture the unprocessed cost. You must enter a value for either this attribute or Document ID but not both while creating an unprocessed cost. The document must be active on the expenditure item date."
+        }
+      }, {
+        "name" : "DocumentId",
+        "type" : "integer",
+        "updatable" : true,
+        "mandatory" : false,
+        "queryable" : true,
+        "allowChanges" : "inCreate",
+        "precision" : 18,
+        "title" : "Document ID",
+        "annotations" : {
+          "description" : "Name of the document used to capture the unprocessed cost. You must enter a value for either this attribute or Document ID but not both while creating an unprocessed cost. The document must be active on the expenditure item date."
+        }
+      }, {
+        "name" : "DocumentEntry",
+        "type" : "string",
+        "updatable" : true,
+        "mandatory" : false,
+        "queryable" : true,
+        "allowChanges" : "inCreate",
+        "precision" : 240,
+        "title" : "Document Entry",
+        "controlType" : "combo",
+        "maxLength" : "240",
+        "lov" : {
+          "attributeMap" : [ {
+            "source" : "DocEntryName",
+            "target" : "DocumentEntry"
+          }, {
+            "source" : "DocEntryId",
+            "target" : "DocumentEntryId",
+            "derived" : true
+          } ],
+          "displayAttributes" : [ "DocEntryName" ]
+        },
+        "annotations" : {
+          "description" : "Name of the document entry used to capture the unprocessed cost. You must enter a value for either this attribute or Document Entry ID but not both while creating an unprocessed cost."
+        }
+      }, {
+        "name" : "DocumentEntryId",
+        "type" : "integer",
+        "updatable" : true,
+        "mandatory" : false,
+        "queryable" : true,
+        "allowChanges" : "inCreate",
+        "precision" : 18,
+        "title" : "Document Entry ID",
+        "annotations" : {
+          "description" : "Identifier of the document entry used to capture the unprocessed cost. You must enter a value for either this attribute or Document Entry but not both while creating an unprocessed cost."
+        }
+      }, {
+        "name" : "Status",
+        "type" : "string",
+        "updatable" : true,
+        "mandatory" : true,
+        "queryable" : true,
+        "allowChanges" : "inCreate",
+        "precision" : 80,
+        "title" : "Status",
+        "controlType" : "combo",
+        "maxLength" : "80",
+        "lov" : {
+          "attributeMap" : [ {
+            "source" : "Meaning",
+            "target" : "Status"
+          }, {
+            "source" : "LookupCode",
+            "target" : "StatusCode",
+            "derived" : true
+          } ],
+          "displayAttributes" : [ "LookupCode", "Meaning" ]
+        },
+        "annotations" : {
+          "description" : "Identifies the unprocessed cost as either pending or rejected based on whether the cost is successfully validated. A list of valid values - Pending and Rejected - is defined in the lookup type PJC_TXN_STATUS_CODE."
+        }
+      }, {
+        "name" : "StatusCode",
+        "type" : "string",
+        "updatable" : true,
+        "mandatory" : true,
+        "queryable" : true,
+        "allowChanges" : "inCreate",
+        "precision" : 2,
+        "defaultValue" : "P",
+        "title" : "Status Code",
+        "maxLength" : "2",
+        "annotations" : {
+          "description" : "Code that identifies the unprocessed cost as either pending or rejected based on whether the cost is successfully validated. A list of valid values - P and R - is defined in the lookup type PJC_TXN_STATUS_CODE."
+        }
+      }, {
+        "name" : "ErrorStage",
+        "type" : "string",
+        "updatable" : false,
+        "mandatory" : false,
+        "queryable" : true,
+        "allowChanges" : "never",
+        "precision" : 80,
+        "title" : "Error Stage",
+        "controlType" : "combo",
+        "maxLength" : "80",
+        "lov" : {
+          "attributeMap" : [ {
+            "source" : "Meaning",
+            "target" : "ErrorStage"
+          }, {
+            "source" : "LookupCode",
+            "target" : "ErrorStageCode",
+            "derived" : true
+          } ],
+          "displayAttributes" : [ "LookupCode", "Meaning" ]
+        },
+        "annotations" : {
+          "description" : "The stage during processing in which an unprocessed cost is rejected from being processed. Processing can resume from the error stage. A list of valid values is defined in the lookup type PJC_TI_STAGE. There is no default value while creating an unprocessed cost."
+        }
+      }, {
+        "name" : "ErrorStageCode",
+        "type" : "string",
+        "updatable" : false,
+        "mandatory" : false,
+        "queryable" : true,
+        "allowChanges" : "never",
+        "precision" : 20,
+        "title" : "Error Stage Code",
+        "maxLength" : "20",
+        "annotations" : {
+          "description" : "Code that identifies the stage during processing in which an unprocessed cost is rejected from being processed. Processing can resume from the error stage. A list of valid values is defined in the lookup type PJC_TI_STAGE. There is no default value while creating an unprocessed cost."
+        }
+      }, {
+        "name" : "ProjectName",
+        "type" : "string",
+        "updatable" : false,
+        "mandatory" : true,
+        "queryable" : true,
+        "allowChanges" : "never",
+        "precision" : 240,
+        "title" : "Project Name",
+        "maxLength" : "240",
+        "annotations" : {
+          "description" : "Name of the project to which the unprocessed cost is charged. You must enter a value for only one from among this attribute, Project ID, and Project Number but not for all three or a combination of them while creating an unprocessed cost. The project must be active and in an appropriate status."
+        }
+      }, {
+        "name" : "ProjectNumber",
+        "type" : "string",
+        "updatable" : false,
+        "mandatory" : true,
+        "queryable" : true,
+        "allowChanges" : "never",
+        "precision" : 25,
+        "title" : "Project Number",
+        "maxLength" : "25",
+        "annotations" : {
+          "description" : "Number of the project to which the unprocessed cost is charged. You must enter a value for only one from among this attribute, Project ID, and Project Name but not for all three or a combination of them while creating an unprocessed cost. The project must be active and in an appropriate status."
+        }
+      }, {
+        "name" : "ProjectId",
+        "type" : "integer",
+        "updatable" : false,
+        "mandatory" : true,
+        "queryable" : true,
+        "allowChanges" : "never",
+        "precision" : 18,
+        "title" : "Project ID",
+        "annotations" : {
+          "description" : "Identifier of the project to which the unprocessed cost is charged. You must enter a value for only one from among this attribute, Project Name, and Project Number but not for all three or a combination of them while creating an unprocessed cost. The project must be active and in an appropriate status."
+        }
+      }, {
+        "name" : "TaskName",
+        "type" : "string",
+        "updatable" : false,
+        "mandatory" : true,
+        "queryable" : true,
+        "allowChanges" : "never",
+        "precision" : 255,
+        "title" : "Task Name",
+        "maxLength" : "255",
+        "annotations" : {
+          "description" : "Name of the task to which the unprocessed cost is charged. You must enter a value for either Task Number or Task ID but not both while creating an unprocessed cost. The task must be active on the expenditure item date."
+        }
+      }, {
+        "name" : "TaskNumber",
+        "type" : "string",
+        "updatable" : false,
+        "mandatory" : false,
+        "queryable" : true,
+        "allowChanges" : "never",
+        "precision" : 100,
+        "title" : "Task Number",
+        "maxLength" : "100",
+        "annotations" : {
+          "description" : "Number of the task to which the unprocessed cost is charged. You must enter a value for either this attribute or Task ID but not both while creating an unprocessed cost. The task must be active on the expenditure item date."
+        }
+      }, {
+        "name" : "TaskId",
+        "type" : "integer",
+        "updatable" : false,
+        "mandatory" : true,
+        "queryable" : true,
+        "allowChanges" : "never",
+        "precision" : 18,
+        "title" : "Task ID",
+        "dependencies" : [ "ProjectId" ],
+        "annotations" : {
+          "description" : "Identifier of the task to which the unprocessed cost is charged. You must enter a value for either this attribute or Task number but not both while creating an unprocessed cost. The task must be active on the expenditure item date."
+        }
+      }, {
+        "name" : "ExpenditureItemDate",
+        "type" : "date",
+        "updatable" : false,
+        "mandatory" : true,
+        "queryable" : true,
+        "allowChanges" : "never",
+        "title" : "Expenditure Item Date",
+        "annotations" : {
+          "description" : "Date on which the unprocessed cost was incurred. The expenditure item date must lie within the project start and finish dates."
+        }
+      }, {
+        "name" : "ExpenditureType",
+        "type" : "string",
+        "updatable" : false,
+        "mandatory" : true,
+        "queryable" : true,
+        "allowChanges" : "never",
+        "precision" : 240,
+        "title" : "Expenditure Type",
+        "maxLength" : "240",
+        "annotations" : {
+          "description" : "A classification of cost that is assigned to each unprocessed cost. Expenditure types are grouped into cost groups (expenditure categories) and revenue groups (revenue categories). You must enter a value for either this attribute or Expenditure Type ID but not both while creating an unprocessed cost. The expenditure type must be active on the expenditure item date."
+        }
+      }, {
+        "name" : "ExpenditureTypeId",
+        "type" : "integer",
+        "updatable" : false,
+        "mandatory" : true,
+        "queryable" : true,
+        "allowChanges" : "never",
+        "precision" : 18,
+        "title" : "Expenditure Type ID",
+        "annotations" : {
+          "description" : "Identifier of the expenditure type. You must enter a value for either this attribute or Expenditure Type but not both while creating an unprocessed cost. The expenditure type must be active on the expenditure item date."
+        }
+      }, {
+        "name" : "ExpenditureCategory",
+        "type" : "string",
+        "updatable" : false,
+        "mandatory" : true,
+        "queryable" : true,
+        "allowChanges" : "never",
+        "precision" : 240,
+        "title" : "Expenditure Category",
+        "maxLength" : "240",
+        "annotations" : {
+          "description" : "The cost group associated with an unprocessed cost. The expenditure category is derived based on the expenditure type and it is a method of grouping expenditure types by the type of cost."
+        }
+      }, {
+        "name" : "ExpenditureCategoryId",
+        "type" : "integer",
+        "updatable" : false,
+        "mandatory" : true,
+        "queryable" : true,
+        "allowChanges" : "never",
+        "precision" : 18,
+        "title" : "Expenditure Category ID",
+        "annotations" : {
+          "description" : "Identifier of the cost group associated with an unprocessed cost. The expenditure category is derived based on the expenditure type and it is a method of grouping expenditure types by the type of cost."
+        }
+      }, {
+        "name" : "ExpenditureOrganization",
+        "type" : "string",
+        "updatable" : false,
+        "mandatory" : true,
+        "queryable" : true,
+        "allowChanges" : "never",
+        "precision" : 240,
+        "title" : "Expenditure Organization",
+        "maxLength" : "240",
+        "properties" : {
+          "DISPLAYWIDTH" : "40"
+        },
+        "annotations" : {
+          "description" : "Name of the expenditure organization to which the unprocessed cost is charged. You can enter a value for either this attribute or Expenditure Organization ID but not both while creating an unprocessed cost. If you don't provide the expenditure organization, then the application derives it from the person details entered on the unprocessed cost. The organization must be an active project expenditure organization as of the expenditure item date."
+        }
+      }, {
+        "name" : "ExpenditureOrganizationId",
+        "type" : "integer",
+        "updatable" : false,
+        "mandatory" : true,
+        "queryable" : true,
+        "allowChanges" : "never",
+        "precision" : 18,
+        "title" : "Expenditure Organization ID",
+        "annotations" : {
+          "description" : "Identifier of the expenditure organization to which the unprocessed cost is charged. You can enter a value for either this attribute or Expenditure Organization but not both while creating an unprocessed cost. If you don't provide the expenditure organization, then the application derives it from the person details entered on the unprocessed cost. The organization must be an active project expenditure organization as of the expenditure item date."
+        }
+      }, {
+        "name" : "ContractName",
+        "type" : "string",
+        "updatable" : false,
+        "mandatory" : false,
+        "queryable" : true,
+        "allowChanges" : "never",
+        "precision" : 300,
+        "title" : "Contract Name",
+        "maxLength" : "300",
+        "annotations" : {
+          "description" : "Name of the contract for the unprocessed cost of a sponsored project. If the sponsored project is associated to multiple contracts then you must enter a value for either Contract Number or Contract ID but not both while creating an unprocessed cost. If the sponsored project is associated to a single contract, then the default value is the name of the associated contract. The contract must not be in one of the following statuses: Closed or Canceled."
+        }
+      }, {
+        "name" : "ContractNumber",
+        "type" : "string",
+        "updatable" : false,
+        "mandatory" : true,
+        "queryable" : true,
+        "allowChanges" : "never",
+        "precision" : 120,
+        "title" : "Contract Number",
+        "maxLength" : "120",
+        "annotations" : {
+          "description" : "Number of the contract for the unprocessed cost of a sponsored project. If the sponsored project is associated to multiple contracts then you must enter a value for either this attribute or Contract ID but not both while creating an unprocessed cost. If the sponsored project is associated to a single contract, then the default value is the number of the associated contract. The contract must not be in one of the following statuses: Closed or Canceled."
+        }
+      }, {
+        "name" : "ContractId",
+        "type" : "integer",
+        "updatable" : false,
+        "mandatory" : false,
+        "queryable" : true,
+        "allowChanges" : "never",
+        "precision" : 18,
+        "title" : "Contract ID",
+        "annotations" : {
+          "description" : "Identifier of the contract for the unprocessed cost of a sponsored project. If the sponsored project is associated to multiple contracts then you must enter a value for either this attribute or Contract Number but not both while creating an unprocessed cost. If the sponsored project is associated to a single contract, then the default value is the identifier of the associated contract. The contract must not be in one of the following statuses: Closed or Canceled."
+        }
+      }, {
+        "name" : "FundingSourceName",
+        "type" : "string",
+        "updatable" : false,
+        "mandatory" : false,
+        "queryable" : true,
+        "allowChanges" : "never",
+        "precision" : 360,
+        "title" : "Funding Source Name",
+        "maxLength" : "360",
+        "annotations" : {
+          "description" : "Name of the funding source of an unprocessed project cost that is processed for sponsored project costing. If the sponsored project is associated to multiple contracts or a single contract with multiple funding sources then you must enter a value for either Funding Source Number or Funding Source ID but not both while creating an unprocessed cost. If the sponsored project is associated to a single contract with a single funding source, then the default value is the name of the associated funding source. If the sponsored project is associated to multiple contracts all of which have a single funding source, then the default value is the name of the funding source associated with the entered contract."
+        }
+      }, {
+        "name" : "FundingSourceNumber",
+        "type" : "string",
+        "updatable" : false,
+        "mandatory" : false,
+        "queryable" : true,
+        "allowChanges" : "never",
+        "precision" : 50,
+        "title" : "Funding Source Number",
+        "maxLength" : "50",
+        "annotations" : {
+          "description" : "Number of the funding source of an unprocessed project cost that is processed for sponsored project costing. If the sponsored project is associated to multiple contracts or a single contract with multiple funding sources then you must enter a value for either this attribute or Funding Source ID but not both while creating an unprocessed cost. If the sponsored project is associated to a single contract with a single funding source, then the default value is the number of the associated funding source. If the sponsored project is associated to multiple contracts all of which have a single funding source, then the default value is the number of the funding source associated with the entered contract."
+        }
+      }, {
+        "name" : "FundingSourceId",
+        "type" : "integer",
+        "updatable" : false,
+        "mandatory" : false,
+        "queryable" : true,
+        "allowChanges" : "never",
+        "precision" : 18,
+        "title" : "Funding Source ID",
+        "annotations" : {
+          "description" : "Identifier of the funding source of an unprocessed project cost that is processed for sponsored project costing. If the sponsored project is associated to multiple contracts or a single contract with multiple funding sources then you must enter a value for either this attribute or Funding Source Number but not both while creating an unprocessed project cost. If the sponsored project is associated to a single contract with a single funding source, then the default value is the identifier of the associated funding source. If the sponsored project is associated to multiple contracts all of which have a single funding source, then the default value is the identifier of the funding source associated with the entered contract."
+        }
+      }, {
+        "name" : "AwardBudgetPeriod",
+        "type" : "string",
+        "updatable" : false,
+        "mandatory" : true,
+        "queryable" : true,
+        "allowChanges" : "never",
+        "precision" : 15,
+        "title" : "Award Budget Period",
+        "maxLength" : "15",
+        "annotations" : {
+          "description" : "Interval of time (usually twelve months) into which the duration of an award project is divided for budgetary and funding purposes. The award budget period must lie within the project and award start and finish dates."
+        }
+      }, {
+        "name" : "BillableFlag",
+        "type" : "boolean",
+        "updatable" : false,
+        "mandatory" : false,
+        "queryable" : true,
+        "allowChanges" : "never",
+        "precision" : 1,
+        "title" : "Billable",
+        "maxLength" : "1",
+        "annotations" : {
+          "description" : "Specifies if the unprocessed cost is billable. A value of true means that the unprocessed cost is billable and a value of false means that the unprocessed cost is not billable. There is no default value while creating an unprocessed cost."
+        }
+      }, {
+        "name" : "CapitalizableFlag",
+        "type" : "boolean",
+        "updatable" : false,
+        "mandatory" : false,
+        "queryable" : true,
+        "allowChanges" : "never",
+        "precision" : 1,
+        "title" : "Capitalizable",
+        "maxLength" : "1",
+        "annotations" : {
+          "description" : "Specifies if the unprocessed cost is capitalizable. A value of true means that the unprocessed cost is capitalizable and a value of false means that the unprocessed cost is not capitalizable. There is no default value while creating an unprocessed cost."
+        }
+      }, {
+        "name" : "WorkType",
+        "type" : "string",
+        "updatable" : false,
+        "mandatory" : true,
+        "queryable" : true,
+        "allowChanges" : "never",
+        "precision" : 240,
+        "title" : "Work Type",
+        "maxLength" : "240",
+        "annotations" : {
+          "description" : "Name of the work type for the unprocessed cost. You can enter a value for either this attribute or Work Type ID but not both while creating an unprocessed cost. The work type must be active on the expenditure item date."
+        }
+      }, {
+        "name" : "WorkTypeId",
+        "type" : "integer",
+        "updatable" : true,
+        "mandatory" : false,
+        "queryable" : true,
+        "allowChanges" : "always",
+        "precision" : 18,
+        "title" : "Work Type ID",
+        "annotations" : {
+          "description" : "Identifier of the work type for the unprocessed cost. You can enter a value for either this attribute or Work Type but not both while creating an unprocessed cost. The work type must be active on the expenditure item date."
+        }
+      }, {
+        "name" : "PersonName",
+        "type" : "string",
+        "updatable" : true,
+        "mandatory" : false,
+        "queryable" : true,
+        "allowChanges" : "always",
+        "precision" : 240,
+        "title" : "Person Name",
+        "controlType" : "combo_lov",
+        "maxLength" : "240",
+        "properties" : {
+          "DISPLAYWIDTH" : "30"
+        },
+        "lov" : {
+          "attributeMap" : [ {
+            "source" : "DisplayName",
+            "target" : "PersonName"
+          }, {
+            "source" : "PersonId",
+            "target" : "PersonId",
+            "derived" : true
+          } ],
+          "displayAttributes" : [ "ListName" ]
+        },
+        "annotations" : {
+          "description" : "Name of an individual human team member through whom the unprocessed cost is incurred. A person must be associated with all time card and expense report transactions and is optional for other types of transactions. You must enter a value for either Person Number or Person ID but not both while creating unprocessed labor costs."
+        }
+      }, {
+        "name" : "PersonNumber",
+        "type" : "string",
+        "updatable" : true,
+        "mandatory" : false,
+        "queryable" : true,
+        "allowChanges" : "always",
+        "precision" : 30,
+        "title" : "Person Number",
+        "controlType" : "combo_lov",
+        "maxLength" : "30",
+        "lov" : {
+          "attributeMap" : [ {
+            "source" : "PersonNumber",
+            "target" : "PersonNumber"
+          }, {
+            "source" : "PersonDetailPersonId",
+            "target" : "PersonId",
+            "derived" : true
+          } ],
+          "displayAttributes" : [ "PersonNumber" ]
+        },
+        "annotations" : {
+          "description" : "Number that uniquely identifies the person who is associated with the unprocessed cost. A person must be associated with all time card and expense report transactions and is optional for other types of transactions. It does not have any relation to any national identifier component. You must enter a value for either this attribute or Person ID but not both while creating unprocessed labor costs."
+        }
+      }, {
+        "name" : "Email",
+        "type" : "string",
+        "updatable" : true,
+        "mandatory" : false,
+        "queryable" : true,
+        "allowChanges" : "always",
+        "precision" : 240,
+        "title" : "Email",
+        "controlType" : "combo_lov",
+        "maxLength" : "240",
+        "properties" : {
+          "DISPLAYWIDTH" : "30"
+        },
+        "lov" : {
+          "attributeMap" : [ {
+            "source" : "EmailAddress",
+            "target" : "Email"
+          }, {
+            "source" : "PersonId",
+            "target" : "PersonId",
+            "derived" : true
+          } ],
+          "displayAttributes" : [ "EmailAddress" ]
+        },
+        "annotations" : {
+          "description" : "Email address of the person through whom the unprocessed cost is incurred. A person must be associated with all time card and expense report transactions and is optional for other types of transactions. You must enter a value for either Person Number or Person ID but not both while creating unprocessed labor costs."
+        }
+      }, {
+        "name" : "PersonId",
+        "type" : "integer",
+        "updatable" : true,
+        "mandatory" : false,
+        "queryable" : true,
+        "allowChanges" : "always",
+        "precision" : 18,
+        "title" : "Person ID",
+        "annotations" : {
+          "description" : "Identifier of the person through whom the unprocessed cost is incurred. A person must be associated with all time card and expense report transactions and is optional for other types of transactions. You must enter a value for either this attribute or Person ID but not both while creating unprocessed labor costs."
+        }
+      }, {
+        "name" : "PersonType",
+        "type" : "string",
+        "updatable" : true,
+        "mandatory" : false,
+        "queryable" : true,
+        "allowChanges" : "always",
+        "precision" : 80,
+        "title" : "Person Type",
+        "controlType" : "combo",
+        "maxLength" : "80",
+        "lov" : {
+          "attributeMap" : [ {
+            "source" : "Meaning",
+            "target" : "PersonType"
+          }, {
+            "source" : "LookupCode",
+            "target" : "PersonTypeCode",
+            "derived" : true
+          } ],
+          "displayAttributes" : [ "Meaning", "LookupCode" ]
+        },
+        "annotations" : {
+          "description" : "The type used to classify the person in human resources. A list of valid values - Employee and Contingent worker - is defined in the lookup type PJF_PERSON_TYPE. You must enter a value for either this attribute or Person Type Code while creating time card or expense report unprocessed costs."
+        }
+      }, {
+        "name" : "PersonTypeCode",
+        "type" : "string",
+        "updatable" : true,
+        "mandatory" : false,
+        "queryable" : true,
+        "allowChanges" : "always",
+        "precision" : 30,
+        "title" : "Person Type Code",
+        "maxLength" : "30",
+        "annotations" : {
+          "description" : "Code used to classify the person in human resources. A list of valid values - EMP and CWK - is defined in the lookup type PJF_PERSON_TYPE. You must enter a value for either this attribute or Person Type Code while creating time card or expense report unprocessed costs."
+        }
+      }, {
+        "name" : "AssignmentName",
+        "type" : "string",
+        "updatable" : true,
+        "mandatory" : false,
+        "queryable" : true,
+        "allowChanges" : "always",
+        "precision" : 80,
+        "title" : "Assignment Name",
+        "controlType" : "combo",
+        "maxLength" : "80",
+        "lov" : {
+          "attributeMap" : [ {
+            "source" : "AssignmentName",
+            "target" : "AssignmentName"
+          }, {
+            "source" : "AssignmentId",
+            "target" : "AssignmentId",
+            "derived" : true
+          } ],
+          "displayAttributes" : [ "AssignmentName" ]
+        },
+        "annotations" : {
+          "description" : "Name of the human resources assignment of the person that incurred the unprocessed cost that was charged to the project. You must enter a value for only one from among this attribute, Assignment Number, and Assignment ID but not for all three or a combination of them while creating an unprocessed labor cost."
+        }
+      }, {
+        "name" : "AssignmentNumber",
+        "type" : "string",
+        "updatable" : true,
+        "mandatory" : false,
+        "queryable" : true,
+        "allowChanges" : "always",
+        "precision" : 30,
+        "title" : "Assignment Number",
+        "controlType" : "combo_lov",
+        "maxLength" : "30",
+        "lov" : {
+          "attributeMap" : [ {
+            "source" : "AssignmentNumber",
+            "target" : "AssignmentNumber"
+          }, {
+            "source" : "AssignmentId",
+            "target" : "AssignmentId",
+            "derived" : true
+          } ],
+          "displayAttributes" : [ "AssignmentNumber" ]
+        },
+        "annotations" : {
+          "description" : "Number of the human resources assignment of the person that incurred the unprocessed cost that was charged to the project. You must enter a value for only one from among this attribute, Assignment Name, and Assignment ID but not for all three or a combination of them while creating an unprocessed labor cost."
+        }
+      }, {
+        "name" : "AssignmentId",
+        "type" : "integer",
+        "updatable" : true,
+        "mandatory" : false,
+        "queryable" : true,
+        "allowChanges" : "always",
+        "precision" : 18,
+        "title" : "Assignment ID",
+        "annotations" : {
+          "description" : "Identifier of the human resources assignment of the person that incurred the unprocessed cost that was charged to the project. You can enter a value for either this attribute or Assignment but not both while creating an unprocessed cost. You must enter a value for Person ID or Person Number if you enter a value for this attribute."
+        }
+      }, {
+        "name" : "Job",
+        "type" : "string",
+        "updatable" : true,
+        "mandatory" : false,
+        "queryable" : true,
+        "allowChanges" : "always",
+        "precision" : 240,
+        "title" : "Job",
+        "controlType" : "combo_lov",
+        "maxLength" : "240",
+        "properties" : {
+          "DISPLAYWIDTH" : "40"
+        },
+        "lov" : {
+          "attributeMap" : [ {
+            "source" : "Name1",
+            "target" : "Job"
+          }, {
+            "source" : "JobId",
+            "target" : "JobId",
+            "derived" : true
+          } ],
+          "displayAttributes" : [ "Name1" ]
+        },
+        "annotations" : {
+          "description" : "Name of the job that is being performed by the person that incurred the unprocessed cost that was charged to the task. You can enter a value for either this attribute or Job ID but not both while creating an unprocessed cost. You must enter a value for Person ID or Person Number if you enter a value for this attribute."
+        }
+      }, {
+        "name" : "JobId",
+        "type" : "integer",
+        "updatable" : true,
+        "mandatory" : false,
+        "queryable" : true,
+        "allowChanges" : "always",
+        "precision" : 18,
+        "title" : "Job ID",
+        "annotations" : {
+          "description" : "Identifier of the job that is being performed by the person that incurred the unprocessed cost that was charged to the task. You can enter a value for either this attribute or Job but not both while creating an unprocessed cost. You must enter a value for Person ID or Person Number if you enter a value for this attribute."
+        }
+      }, {
+        "name" : "Quantity",
+        "type" : "number",
+        "updatable" : true,
+        "mandatory" : true,
+        "inputRequired" : true,
+        "queryable" : true,
+        "allowChanges" : "always",
+        "title" : "Quantity",
+        "annotations" : {
+          "description" : "Quantity entered on the unprocessed cost. You must enter a value for this attribute while creating an unprocessed cost that is not externally costed and uses a rate-based expenditure type."
+        }
+      }, {
+        "name" : "UnitOfMeasure",
+        "type" : "string",
+        "updatable" : true,
+        "mandatory" : false,
+        "queryable" : true,
+        "allowChanges" : "always",
+        "precision" : 80,
+        "title" : "Name",
+        "controlType" : "default",
+        "maxLength" : "80",
+        "properties" : {
+          "DISPLAYWIDTH" : "30"
+        },
+        "lov" : {
+          "attributeMap" : [ {
+            "source" : "UnitOfMeasure",
+            "target" : "UnitOfMeasure"
+          }, {
+            "source" : "UomCode",
+            "target" : "UnitOfMeasureCode",
+            "derived" : true
+          } ],
+          "displayAttributes" : [ "UnitOfMeasure", "UomCode" ]
+        },
+        "annotations" : {
+          "description" : "Name of the unit of measure for the item that is requested, ordered, or supplied. You must enter a value for either this attribute or Unit of Measure Code but not both while creating an unprocessed cost that is not externally costed."
+        }
+      }, {
+        "name" : "UnitOfMeasureCode",
+        "type" : "string",
+        "updatable" : true,
+        "mandatory" : false,
+        "queryable" : true,
+        "allowChanges" : "always",
+        "precision" : 30,
+        "title" : "Unit of Measure Code",
+        "controlType" : "choice",
+        "maxLength" : "30",
+        "lov" : {
+          "attributeMap" : [ {
+            "source" : "UomCode",
+            "target" : "UnitOfMeasureCode"
+          } ],
+          "displayAttributes" : [ "UomCode" ]
+        },
+        "annotations" : {
+          "description" : "Code that identifies the unit of measure for the item that is requested, ordered, or supplied. You must enter a value for either this attribute or Unit of Measure but not both while creating an unprocessed cost that is not externally costed."
+        }
+      }, {
+        "name" : "OriginalTransactionReference",
+        "type" : "string",
+        "updatable" : true,
+        "mandatory" : true,
+        "inputRequired" : true,
+        "queryable" : true,
+        "allowChanges" : "always",
+        "precision" : 120,
+        "title" : "Original Transaction Reference",
+        "maxLength" : "120",
+        "annotations" : {
+          "description" : "Original transaction reference of a third-party unprocessed cost. If duplicate references aren't allowed by the document, then multiple unprocessed costs can't refer to the same original transaction."
+        }
+      }, {
+        "name" : "AccrualItemFlag",
+        "type" : "boolean",
+        "updatable" : true,
+        "mandatory" : false,
+        "queryable" : true,
+        "allowChanges" : "always",
+        "precision" : 1,
+        "title" : "Accrual Item",
+        "maxLength" : "1",
+        "annotations" : {
+          "description" : "Indicates if the unprocessed cost belongs to an expenditure batch that will accrue cost in a period and automatically reverse them in the next period. A value of true means that the unprocessed cost is an accrual item and a value of false means that the unprocessed cost is not an accrual item. There is no default value while creating an unprocessed cost."
+        }
+      }, {
+        "name" : "Comment",
+        "type" : "string",
+        "updatable" : true,
+        "mandatory" : false,
+        "queryable" : true,
+        "allowChanges" : "always",
+        "precision" : 240,
+        "title" : "Comment",
+        "maxLength" : "240",
+        "annotations" : {
+          "description" : "Comment entered for the unprocessed cost."
+        }
+      }, {
+        "name" : "TransactionCurrency",
+        "type" : "string",
+        "updatable" : true,
+        "mandatory" : false,
+        "queryable" : true,
+        "allowChanges" : "always",
+        "precision" : 80,
+        "title" : "Transaction Currency",
+        "controlType" : "choice",
+        "maxLength" : "80",
+        "properties" : {
+          "DISPLAYWIDTH" : "30"
+        },
+        "lov" : {
+          "attributeMap" : [ {
+            "source" : "Name",
+            "target" : "TransactionCurrency"
+          }, {
+            "source" : "CurrencyCode",
+            "target" : "TransactionCurrencyCode",
+            "derived" : true
+          } ],
+          "displayAttributes" : [ "Name", "CurrencyCode" ]
+        },
+        "annotations" : {
+          "description" : "The currency in which the unprocessed cost was incurred. You must enter a value for either this attribute or Transaction Currency Code but not both while creating an unprocessed cost."
+        }
+      }, {
+        "name" : "TransactionCurrencyCode",
+        "type" : "string",
+        "updatable" : true,
+        "mandatory" : false,
+        "queryable" : true,
+        "allowChanges" : "always",
+        "precision" : 15,
+        "title" : "Transaction Currency Code",
+        "maxLength" : "15",
+        "annotations" : {
+          "description" : "Code of the currency in which the unprocessed cost was incurred. You must enter a value for either this attribute or Transaction Currency but not both while creating an unprocessed cost."
+        }
+      }, {
+        "name" : "RawCostInTransactionCurrency",
+        "type" : "number",
+        "updatable" : true,
+        "mandatory" : false,
+        "queryable" : true,
+        "allowChanges" : "always",
+        "title" : "Raw Cost in Transaction Currency",
+        "annotations" : {
+          "description" : "Unprocessed cost in the transaction currency that is directly attributable to the work performed. You must enter a value for this attribute if the option to import raw costs is enabled in the document."
+        }
+      }, {
+        "name" : "BurdenedCostInTransactionCurrency",
+        "type" : "number",
+        "updatable" : true,
+        "mandatory" : false,
+        "queryable" : true,
+        "allowChanges" : "always",
+        "title" : "Burdened Cost in Transaction Currency",
+        "annotations" : {
+          "description" : "Total unprocessed cost in the transaction currency for a project that is enabled for burdening. You must provide a value for this attribute while creating an unprocessed cost for a document in which the option to import externally burdened project cost is enabled."
+        }
+      }, {
+        "name" : "RawCostRateInTransactionCurrency",
+        "type" : "number",
+        "updatable" : true,
+        "mandatory" : false,
+        "queryable" : true,
+        "allowChanges" : "always",
+        "title" : "Raw Cost Rate in Transaction Currency",
+        "annotations" : {
+          "description" : "The raw cost per unit of quantity denoted in transaction currency for the unprocessed cost."
+        }
+      }, {
+        "name" : "BurdenedCostRateInTransactionCurrency",
+        "type" : "number",
+        "updatable" : true,
+        "mandatory" : false,
+        "queryable" : true,
+        "allowChanges" : "always",
+        "title" : "Burden Cost Rate in Transaction Currency",
+        "annotations" : {
+          "description" : "The raw cost per unit of quantity denoted in transaction currency for the unprocessed cost."
+        }
+      }, {
+        "name" : "ProviderLedgerCurrency",
+        "type" : "string",
+        "updatable" : true,
+        "mandatory" : false,
+        "queryable" : true,
+        "allowChanges" : "always",
+        "precision" : 80,
+        "title" : "Provider Ledger Currency",
+        "controlType" : "combo",
+        "maxLength" : "80",
+        "properties" : {
+          "DISPLAYWIDTH" : "30"
+        },
+        "lov" : {
+          "attributeMap" : [ {
+            "source" : "Name",
+            "target" : "ProviderLedgerCurrency"
+          }, {
+            "source" : "CurrencyCode",
+            "target" : "ProviderLedgerCurrencyCode",
+            "derived" : true
+          } ],
+          "displayAttributes" : [ "Name", "CurrencyCode" ]
+        },
+        "annotations" : {
+          "description" : "Currency of the ledger that owns the resource that is incurring the unprocessed cost. This currency is used for accounting and reporting in the provider ledger."
+        }
+      }, {
+        "name" : "ProviderLedgerCurrencyCode",
+        "type" : "string",
+        "updatable" : true,
+        "mandatory" : false,
+        "queryable" : true,
+        "allowChanges" : "always",
+        "precision" : 15,
+        "title" : "Provider Ledger Currency Code",
+        "maxLength" : "15",
+        "annotations" : {
+          "description" : "Code of the currency of the ledger that owns the resource that is incurring the unprocessed cost. This currency is used for accounting and reporting in the provider ledger."
+        }
+      }, {
+        "name" : "RawCostInProviderLedgerCurrency",
+        "type" : "number",
+        "updatable" : true,
+        "mandatory" : false,
+        "queryable" : true,
+        "allowChanges" : "always",
+        "title" : "Raw Cost in Provider Ledger Currency",
+        "annotations" : {
+          "description" : "Unprocessed cost in the provider ledger currency for the project that is directly attributable to the work performed. You must provide a value for this attribute while creating an externally accounted unprocessed cost for a document where the option to enable raw costs is enabled."
+        }
+      }, {
+        "name" : "BurdenedCostInProviderLedgerCurrency",
+        "type" : "number",
+        "updatable" : true,
+        "mandatory" : false,
+        "queryable" : true,
+        "allowChanges" : "always",
+        "title" : "Burdened Cost in Provider Ledger Currency",
+        "annotations" : {
+          "description" : "Total unprocessed cost in the provider ledger currency for the project. You must provide a value for this attribute while creating an unprocessed cost for which the burdened cost is accounted externally and the option to import burdened costs is enabled for the document."
+        }
+      }, {
+        "name" : "ProviderLedgerCurrencyConversionDate",
+        "type" : "date",
+        "updatable" : true,
+        "mandatory" : false,
+        "queryable" : true,
+        "allowChanges" : "always",
+        "title" : "Provider Ledger Currency Conversion Date",
+        "annotations" : {
+          "description" : "The date for which to obtain currency conversion rate that is used to convert amounts in transaction currency to provider ledger currency. You must provide a value for this attribute for an externally accounted unprocessed cost if the provider ledger currency is different from the transaction currency."
+        }
+      }, {
+        "name" : "ProviderLedgerCurrencyConversionRateTypeId",
+        "type" : "string",
+        "updatable" : true,
+        "mandatory" : false,
+        "queryable" : true,
+        "allowChanges" : "always",
+        "precision" : 30,
+        "title" : "Provider Ledger Currency Conversion Rate Type",
+        "maxLength" : "30",
+        "annotations" : {
+          "description" : "The source of a currency conversion rate that determines how to convert amounts in transaction currency to provider ledger currency. You must provide a value for this attribute for an externally accounted unprocessed cost if the provider ledger currency is different from the transaction currency."
+        }
+      }, {
+        "name" : "ProviderLedgerCurrencyConversionDateTypeCode",
+        "type" : "string",
+        "updatable" : true,
+        "mandatory" : false,
+        "queryable" : true,
+        "allowChanges" : "always",
+        "precision" : 4,
+        "title" : "Provider Ledger Currency Conversion Date Type",
+        "maxLength" : "4",
+        "annotations" : {
+          "description" : "Code that identifies the option for selecting the date to convert amounts from transaction currency to provider ledger currency. A list of valid values - A and T - is defined in the lookup type PJF_BU_RATE_DATE. There is no default value while creating an unprocessed cost."
+        }
+      }, {
+        "name" : "ProviderLedgerCurrencyConversionRate",
+        "type" : "number",
+        "updatable" : true,
+        "mandatory" : false,
+        "queryable" : true,
+        "allowChanges" : "always",
+        "title" : "Provider Ledger Currency Conversion Rate",
+        "annotations" : {
+          "description" : "The ratio at which the principal unit of transaction currency is converted to provider ledger currency. You must provide a value for this attribute for an externally accounted unprocessed cost if the provider ledger currency is different from the transaction currency."
+        }
+      }, {
+        "name" : "ProviderLedgerCurrencyConversionRoundingLimit",
+        "type" : "number",
+        "updatable" : true,
+        "mandatory" : false,
+        "queryable" : true,
+        "allowChanges" : "always",
+        "title" : "Provider Ledger Currency Conversion Rounding Limit",
+        "annotations" : {
+          "description" : "A tolerance limit used when you import fully costed transactions that have a transaction currency that is different than the provider ledger currency. This limit determines whether to accept the unprocessed cost when comparing the amount in transaction currency and provider ledger currency based on the currency conversion rate."
+        }
+      }, {
+        "name" : "ProjectCurrency",
+        "type" : "string",
+        "updatable" : false,
+        "mandatory" : true,
+        "queryable" : true,
+        "allowChanges" : "never",
+        "precision" : 80,
+        "title" : "Project Currency",
+        "maxLength" : "80",
+        "properties" : {
+          "DISPLAYWIDTH" : "30"
+        },
+        "annotations" : {
+          "description" : "The currency of the project that is incurring the unprocessed cost."
+        }
+      }, {
+        "name" : "ProjectCurrencyCode",
+        "type" : "string",
+        "updatable" : false,
+        "mandatory" : false,
+        "queryable" : true,
+        "allowChanges" : "never",
+        "precision" : 15,
+        "title" : "Project Currency Code",
+        "maxLength" : "15",
+        "annotations" : {
+          "description" : "Code for the currency of the project that is incurring the unprocessed cost."
+        }
+      }, {
+        "name" : "RawCostInProjectCurrency",
+        "type" : "number",
+        "updatable" : true,
+        "mandatory" : false,
+        "queryable" : true,
+        "allowChanges" : "always",
+        "title" : "Raw Cost in Project Currency",
+        "annotations" : {
+          "description" : "Unprocessed cost that is directly attributable to the work performed in the currency of the project that is incurring the unprocessed cost."
+        }
+      }, {
+        "name" : "BurdenedCostInProjectCurrency",
+        "type" : "number",
+        "updatable" : false,
+        "mandatory" : false,
+        "queryable" : true,
+        "allowChanges" : "never",
+        "title" : "Burdened Cost in Project Currency",
+        "annotations" : {
+          "description" : "Total unprocessed cost in the currency of the project that is incurring the unprocessed cost."
+        }
+      }, {
+        "name" : "ProjectCurrencyConversionRate",
+        "type" : "number",
+        "updatable" : false,
+        "mandatory" : false,
+        "queryable" : true,
+        "allowChanges" : "never",
+        "title" : "Project Currency Conversion Rate",
+        "annotations" : {
+          "description" : "The ratio at which the principal unit of transaction currency is converted into project currency."
+        }
+      }, {
+        "name" : "ProjectCurrencyConversionRateTypeId",
+        "type" : "string",
+        "updatable" : false,
+        "mandatory" : false,
+        "queryable" : true,
+        "allowChanges" : "never",
+        "precision" : 30,
+        "title" : "Project Currency Conversion Rate Type",
+        "maxLength" : "30",
+        "annotations" : {
+          "description" : "The source of a currency conversion rate that determines how to convert the amount in transaction currency to project currency."
+        }
+      }, {
+        "name" : "ProjectCurrencyConversionDate",
+        "type" : "date",
+        "updatable" : false,
+        "mandatory" : false,
+        "queryable" : true,
+        "allowChanges" : "never",
+        "title" : "Project Currency Conversion Date",
+        "annotations" : {
+          "description" : "The date for which to obtain currency conversion rate that is then used to convert amounts in transaction currency to project currency."
+        }
+      }, {
+        "name" : "ProjectCurrencyConversionDateTypeCode",
+        "type" : "string",
+        "updatable" : false,
+        "mandatory" : false,
+        "queryable" : true,
+        "allowChanges" : "never",
+        "precision" : 4,
+        "title" : "Project Currency Conversion Date Type",
+        "maxLength" : "4",
+        "annotations" : {
+          "description" : "Code that identifies the option for selecting the date to convert amounts from transaction currency to project currency. A list of valid values - A and T - is defined in the lookup type PJF_BU_RATE_DATE. There is no default value while creating an unprocessed cost."
+        }
+      }, {
+        "name" : "ReceiverLedgerCurrency",
+        "type" : "string",
+        "updatable" : false,
+        "mandatory" : true,
+        "queryable" : true,
+        "allowChanges" : "never",
+        "precision" : 80,
+        "title" : "Receiver Ledger Currency",
+        "maxLength" : "80",
+        "properties" : {
+          "DISPLAYWIDTH" : "30"
+        },
+        "annotations" : {
+          "description" : "The currency of the ledger that owns the project that is incurring the unprocessed cost. This currency is used for accounting and reporting in the receiver ledger."
+        }
+      }, {
+        "name" : "ReceiverLedgerCurrencyCode",
+        "type" : "string",
+        "updatable" : false,
+        "mandatory" : false,
+        "queryable" : true,
+        "allowChanges" : "never",
+        "precision" : 15,
+        "title" : "Receiver Ledger Currency Code",
+        "maxLength" : "15",
+        "annotations" : {
+          "description" : "Code of the currency of the ledger that owns the project that is incurring the unprocessed cost. This currency is used for accounting and reporting in the receiver ledger."
+        }
+      }, {
+        "name" : "RawCostInReceiverLedgerCurrency",
+        "type" : "number",
+        "updatable" : false,
+        "mandatory" : false,
+        "queryable" : true,
+        "allowChanges" : "never",
+        "title" : "Raw Cost in Receiver Ledger Currency",
+        "annotations" : {
+          "description" : "Unprocessed cost in the receiver ledger currency for the project that is directly attributable to the work performed."
+        }
+      }, {
+        "name" : "BurdenedCostInReceiverLedgerCurrency",
+        "type" : "number",
+        "updatable" : false,
+        "mandatory" : false,
+        "queryable" : true,
+        "allowChanges" : "never",
+        "title" : "Burdened Cost in Receiver Ledger Currency",
+        "annotations" : {
+          "description" : "Total unprocessed cost in the receiver ledger currency for the project."
+        }
+      }, {
+        "name" : "ReceiverLedgerCurrencyConversionRateTypeId",
+        "type" : "string",
+        "updatable" : false,
+        "mandatory" : false,
+        "queryable" : true,
+        "allowChanges" : "never",
+        "precision" : 30,
+        "title" : "Receiver Ledger Currency Conversion Rate Type",
+        "maxLength" : "30",
+        "annotations" : {
+          "description" : "The source of a currency conversion rate that determines how to convert amounts in transaction currency to receiver ledger currency."
+        }
+      }, {
+        "name" : "ReceiverLedgerCurrencyConversionRate",
+        "type" : "number",
+        "updatable" : false,
+        "mandatory" : false,
+        "queryable" : true,
+        "allowChanges" : "never",
+        "title" : "Receiver Ledger Currency Conversion Rate",
+        "annotations" : {
+          "description" : "The date for which to obtain currency conversion rate that is used to convert amounts in transaction currency to receiver ledger currency."
+        }
+      }, {
+        "name" : "ReceiverLedgerCurrencyConversionDateTypeCode",
+        "type" : "string",
+        "updatable" : false,
+        "mandatory" : false,
+        "queryable" : true,
+        "allowChanges" : "never",
+        "precision" : 4,
+        "title" : "Receiver Ledger Currency Conversion Date Type",
+        "maxLength" : "4",
+        "annotations" : {
+          "description" : "Code that identifies the option for selecting the date to convert amounts from transaction currency to receiver ledger currency. A list of valid values - A and T - is defined in the lookup type PJF_BU_RATE_DATE. There is no default value while creating an unprocessed cost."
+        }
+      }, {
+        "name" : "ReceiverLedgerCurrencyConversionDate",
+        "type" : "date",
+        "updatable" : false,
+        "mandatory" : false,
+        "queryable" : true,
+        "allowChanges" : "never",
+        "title" : "Receiver Ledger Currency Conversion Date",
+        "annotations" : {
+          "description" : "The date for which to obtain currency conversion rate that is used to convert amounts in transaction currency to receiver ledger currency."
+        }
+      }, {
+        "name" : "RawCostDebitAccount",
+        "type" : "string",
+        "updatable" : true,
+        "mandatory" : false,
+        "queryable" : true,
+        "allowChanges" : "always",
+        "title" : "Raw Cost Debit Account"
+      }, {
+        "name" : "RawCostDebitAccountCombinationId",
+        "type" : "integer",
+        "updatable" : true,
+        "mandatory" : false,
+        "queryable" : true,
+        "allowChanges" : "always",
+        "precision" : 18,
+        "title" : "Raw Cost Debit Account Combination ID",
+        "properties" : {
+          "FND_ACFF_CCID" : "RawCostDebitKeyFlexField"
+        },
+        "annotations" : {
+          "description" : "Code combination identifier of the raw cost debit account."
+        }
+      }, {
+        "name" : "RawCostCreditAccount",
+        "type" : "string",
+        "updatable" : true,
+        "mandatory" : false,
+        "queryable" : true,
+        "allowChanges" : "always",
+        "title" : "Raw Cost Credit Account"
+      }, {
+        "name" : "RawCostCreditAccountCombinationId",
+        "type" : "integer",
+        "updatable" : true,
+        "mandatory" : false,
+        "queryable" : true,
+        "allowChanges" : "always",
+        "precision" : 18,
+        "title" : "Raw Cost Credit Account Combination ID",
+        "properties" : {
+          "FND_ACFF_CCID" : "RawCostCreditKeyFlexField"
+        },
+        "annotations" : {
+          "description" : "Code combination identifier of the raw cost credit account."
+        }
+      }, {
+        "name" : "BurdenCostDebitAccount",
+        "type" : "string",
+        "updatable" : true,
+        "mandatory" : false,
+        "queryable" : true,
+        "allowChanges" : "always",
+        "title" : "Burden Cost Debit Account"
+      }, {
+        "name" : "BurdenCostDebitAccountCombinationId",
+        "type" : "integer",
+        "updatable" : true,
+        "mandatory" : false,
+        "queryable" : true,
+        "allowChanges" : "always",
+        "precision" : 18,
+        "title" : "Burden Cost Debit Account Combination ID",
+        "properties" : {
+          "FND_ACFF_CCID" : "BurdenCostDebitKeyFlexField"
+        },
+        "annotations" : {
+          "description" : "Code combination identifier of the burden cost debit account."
+        }
+      }, {
+        "name" : "BurdenCostCreditAccount",
+        "type" : "string",
+        "updatable" : true,
+        "mandatory" : false,
+        "queryable" : true,
+        "allowChanges" : "always",
+        "title" : "Burden Cost Credit Account"
+      }, {
+        "name" : "BurdenCostCreditAccountCombinationId",
+        "type" : "integer",
+        "updatable" : true,
+        "mandatory" : false,
+        "queryable" : true,
+        "allowChanges" : "always",
+        "precision" : 18,
+        "title" : "Burden Cost Credit Account Combination ID",
+        "properties" : {
+          "FND_ACFF_CCID" : "BurdenCostCreditKeyFlexField"
+        },
+        "annotations" : {
+          "description" : "Code combination identifier of the burden cost credit account."
+        }
+      }, {
+        "name" : "BurdenedCostDebitAccount",
+        "type" : "string",
+        "updatable" : true,
+        "mandatory" : false,
+        "queryable" : true,
+        "allowChanges" : "always",
+        "title" : "Burdened Cost Debit Account"
+      }, {
+        "name" : "BurdenedCostDebitAccountCombinationId",
+        "type" : "integer",
+        "updatable" : true,
+        "mandatory" : false,
+        "queryable" : true,
+        "allowChanges" : "always",
+        "precision" : 18,
+        "title" : "Burdened Cost Debit Account Combination ID",
+        "properties" : {
+          "FND_ACFF_CCID" : "BurdenedCostDebitKeyFlexField"
+        },
+        "annotations" : {
+          "description" : "Code combination identifier of the burdened cost debit account."
+        }
+      }, {
+        "name" : "BurdenedCostCreditAccount",
+        "type" : "string",
+        "updatable" : true,
+        "mandatory" : false,
+        "queryable" : true,
+        "allowChanges" : "always",
+        "title" : "Burdened Cost Credit Account"
+      }, {
+        "name" : "BurdenedCostCreditAccountCombinationId",
+        "type" : "integer",
+        "updatable" : true,
+        "mandatory" : false,
+        "queryable" : true,
+        "allowChanges" : "always",
+        "precision" : 18,
+        "title" : "Burdened Cost Credit Account Combination ID",
+        "properties" : {
+          "FND_ACFF_CCID" : "BurdenedCostCreditKeyFlexField"
+        },
+        "annotations" : {
+          "description" : "Code combination identifier of the burdened cost credit account."
+        }
+      }, {
+        "name" : "ReversedOriginalTransactionReference",
+        "type" : "string",
+        "updatable" : true,
+        "mandatory" : false,
+        "queryable" : true,
+        "allowChanges" : "always",
+        "precision" : 120,
+        "title" : "Reversed Original Transaction Reference",
+        "maxLength" : "120",
+        "annotations" : {
+          "description" : "The original transaction reference of the existing project cost that the current unprocessed cost, usually a negative transaction, is reversing."
+        }
+      }, {
+        "name" : "ExpenditureEndingDate",
+        "type" : "date",
+        "updatable" : false,
+        "mandatory" : true,
+        "queryable" : true,
+        "allowChanges" : "never",
+        "title" : "Expenditure Ending Date",
+        "annotations" : {
+          "description" : "The latest expenditure item date for the unprocessed costs that constitute an expenditure batch."
+        }
+      }, {
+        "name" : "ConvertedFlag",
+        "type" : "boolean",
+        "updatable" : true,
+        "mandatory" : false,
+        "queryable" : true,
+        "allowChanges" : "always",
+        "precision" : 1,
+        "title" : "Converted",
+        "maxLength" : "1",
+        "annotations" : {
+          "description" : "Indicates if the unprocessed cost was converted from a legacy system. A value of true means that the unprocessed cost is converted from a legacy system and a value of false means that the unprocessed cost is not converted from a legacy system. There is no default value while creating an unprocessed cost."
+        }
+      }, {
+        "name" : "UnmatchedNegativeTransactionFlag",
+        "type" : "boolean",
+        "updatable" : true,
+        "mandatory" : false,
+        "queryable" : true,
+        "allowChanges" : "always",
+        "precision" : 1,
+        "title" : "Unmatched Negative Transaction",
+        "maxLength" : "1",
+        "annotations" : {
+          "description" : "An unprocessed cost with a negative quantity that is not an explicit reversal of an existing unprocessed cost. A value of true means that the unprocessed cost is an unmatched negative transaction and a value of false means that the unprocessed cost is not an unmatched negative transaction. There is no default value while creating an unprocessed cost."
+        }
+      }, {
+        "name" : "InventoryItemNumber",
+        "type" : "string",
+        "updatable" : true,
+        "mandatory" : false,
+        "queryable" : true,
+        "allowChanges" : "always",
+        "precision" : 300,
+        "title" : "Inventory Item Number",
+        "controlType" : "combo",
+        "maxLength" : "300",
+        "lov" : {
+          "attributeMap" : [ {
+            "source" : "ItemNumber",
+            "target" : "InventoryItemNumber"
+          }, {
+            "source" : "InventoryItemId",
+            "target" : "InventoryItemId",
+            "derived" : true
+          } ],
+          "displayAttributes" : [ "ItemNumber", "InventoryItemId" ]
+        },
+        "annotations" : {
+          "description" : "Number of the inventory item for the unprocessed cost. You must enter a value for either this attribute or Inventory Item ID but not both while creating an unprocessed inventory cost."
+        }
+      }, {
+        "name" : "InventoryItem",
+        "type" : "string",
+        "updatable" : true,
+        "mandatory" : false,
+        "queryable" : true,
+        "allowChanges" : "always",
+        "precision" : 300,
+        "title" : "Inventory Item",
+        "controlType" : "combo_lov",
+        "maxLength" : "300",
+        "lov" : {
+          "attributeMap" : [ {
+            "source" : "ItemNumber",
+            "target" : "InventoryItem"
+          }, {
+            "source" : "InventoryItemId",
+            "target" : "InventoryItemId",
+            "derived" : true
+          } ],
+          "displayAttributes" : [ "ItemNumber", "InventoryItemId" ]
+        },
+        "annotations" : {
+          "description" : "Name of the inventory item for the unprocessed cost. You must enter a value for either Inventory Item Number or Inventory Item ID but not both while creating an unprocessed inventory cost."
+        }
+      }, {
+        "name" : "InventoryItemId",
+        "type" : "integer",
+        "updatable" : true,
+        "mandatory" : false,
+        "queryable" : true,
+        "allowChanges" : "always",
+        "precision" : 18,
+        "title" : "Inventory Item ID",
+        "annotations" : {
+          "description" : "Identifier of the inventory item for the unprocessed cost. You must enter a value for either this attribute or Inventory Item Number but not both while creating an unprocessed inventory cost."
+        }
+      }, {
+        "name" : "NonlaborResource",
+        "type" : "string",
+        "updatable" : true,
+        "mandatory" : false,
+        "queryable" : true,
+        "allowChanges" : "always",
+        "precision" : 240,
+        "title" : "Nonlabor Resource",
+        "controlType" : "combo_lov",
+        "maxLength" : "240",
+        "lov" : {
+          "attributeMap" : [ {
+            "source" : "NlrName",
+            "target" : "NonlaborResource"
+          }, {
+            "source" : "NonLaborResourceId",
+            "target" : "NonlaborResourceId",
+            "derived" : true
+          } ],
+          "displayAttributes" : [ "NlrName", "NonLaborResourceId" ]
+        },
+        "annotations" : {
+          "description" : "A resource other than human labor. For example, use of company-owned equipment or internal telecommunications services. You must enter a value for either this attribute or Nonlabor Resource ID while creating an unprocessed nonlabor cost."
+        }
+      }, {
+        "name" : "NonlaborResourceId",
+        "type" : "integer",
+        "updatable" : true,
+        "mandatory" : false,
+        "queryable" : true,
+        "allowChanges" : "always",
+        "precision" : 18,
+        "title" : "Nonlabor Resource ID",
+        "annotations" : {
+          "description" : "Identifier of the nonlabor resource. You must enter a value for either this attribute or Nonlabor Resource while creating an unprocessed nonlabor cost."
+        }
+      }, {
+        "name" : "NonlaborResourceOrganization",
+        "type" : "string",
+        "updatable" : true,
+        "mandatory" : false,
+        "queryable" : true,
+        "allowChanges" : "always",
+        "precision" : 240,
+        "title" : "Nonlabor Resource Organization",
+        "controlType" : "choice",
+        "maxLength" : "240",
+        "properties" : {
+          "DISPLAYWIDTH" : "40"
+        },
+        "lov" : {
+          "attributeMap" : [ {
+            "source" : "Name",
+            "target" : "NonlaborResourceOrganization"
+          }, {
+            "source" : "OrganizationId",
+            "target" : "NonlaborResourceOrganizationId",
+            "derived" : true
+          } ],
+          "displayAttributes" : [ "Name", "OrganizationId" ]
+        },
+        "annotations" : {
+          "description" : "The organization that owns the nonlabor resource incurring the cost of the expenditure item. You must enter a value for either this attribute or Nonlabor Resource Organization ID while creating an unprocessed nonlabor cost."
+        }
+      }, {
+        "name" : "NonlaborResourceOrganizationId",
+        "type" : "integer",
+        "updatable" : true,
+        "mandatory" : false,
+        "queryable" : true,
+        "allowChanges" : "always",
+        "precision" : 18,
+        "title" : "Nonlabor Resource Organization ID",
+        "annotations" : {
+          "description" : "Identifier of the organization that owns the nonlabor resource incurring the project cost. You must enter a value for either this attribute or Nonlabor Resource Organization while creating an unprocessed nonlabor cost."
+        }
+      }, {
+        "name" : "AccountingDate",
+        "type" : "date",
+        "updatable" : true,
+        "mandatory" : false,
+        "queryable" : true,
+        "allowChanges" : "always",
+        "title" : "Accounting Date",
+        "annotations" : {
+          "description" : "The date used to determine the accounting period for an unprocessed cost. You must enter a value for this attribute for externally accounted unprocessed costs."
+        }
+      }, {
+        "name" : "SourceTransactionParentDistributionReference",
+        "type" : "integer",
+        "updatable" : false,
+        "mandatory" : false,
+        "queryable" : true,
+        "allowChanges" : "never",
+        "precision" : 18,
+        "title" : "Source Transaction Parent Distribution Reference",
+        "annotations" : {
+          "description" : "Distribution level value that aids in locating the parent of the source transaction in the source application."
+        }
+      }, {
+        "name" : "SourceTransactionLineReference",
+        "type" : "integer",
+        "updatable" : false,
+        "mandatory" : false,
+        "queryable" : true,
+        "allowChanges" : "never",
+        "precision" : 18,
+        "title" : "Source Transaction Line Reference",
+        "annotations" : {
+          "description" : "Line level value that aids in locating the source transaction in the source application."
+        }
+      }, {
+        "name" : "SourceTransactionParentLineReference",
+        "type" : "integer",
+        "updatable" : false,
+        "mandatory" : false,
+        "queryable" : true,
+        "allowChanges" : "never",
+        "precision" : 18,
+        "title" : "Source Transaction Parent Line Reference",
+        "annotations" : {
+          "description" : "Line level value that aids in locating the parent of the source transaction in the source system."
+        }
+      }, {
+        "name" : "SourceTransactionHeaderReference",
+        "type" : "integer",
+        "updatable" : false,
+        "mandatory" : false,
+        "queryable" : true,
+        "allowChanges" : "never",
+        "precision" : 18,
+        "title" : "Source Transaction Header Reference",
+        "annotations" : {
+          "description" : "Header level value that aids in locating the source transaction in the source application."
+        }
+      }, {
+        "name" : "SourceTransactionParentHeaderReference",
+        "type" : "integer",
+        "updatable" : false,
+        "mandatory" : false,
+        "queryable" : true,
+        "allowChanges" : "never",
+        "precision" : 18,
+        "title" : "Source Transaction Parent Header Reference",
+        "annotations" : {
+          "description" : "Header level value that aids in locating the parent of the source transaction in the source application."
+        }
+      }, {
+        "name" : "SupplyChainTransactionActionId",
+        "type" : "string",
+        "updatable" : false,
+        "mandatory" : false,
+        "queryable" : true,
+        "allowChanges" : "never",
+        "precision" : 18,
+        "title" : "Supply Chain Transaction Action ID",
+        "maxLength" : "18",
+        "annotations" : {
+          "description" : "Identifier of the transaction action captured in the Supply Chain Management application."
+        }
+      }, {
+        "name" : "SupplyChainTransactionTypeId",
+        "type" : "integer",
+        "updatable" : false,
+        "mandatory" : false,
+        "queryable" : true,
+        "allowChanges" : "never",
+        "precision" : 18,
+        "title" : "Supply Chain Transaction Type ID",
+        "annotations" : {
+          "description" : "Identifier of the transaction type captured in the Supply Chain Management application."
+        }
+      }, {
+        "name" : "SupplyChainTransactionSourceTypeId",
+        "type" : "string",
+        "updatable" : false,
+        "mandatory" : false,
+        "queryable" : true,
+        "allowChanges" : "never",
+        "precision" : 18,
+        "title" : "Supply Chain Transaction Source Type ID",
+        "maxLength" : "18",
+        "annotations" : {
+          "description" : "Identifier of the transaction source type captured in the Supply Chain Management application."
+        }
+      }, {
+        "name" : "SourceTransactionQuantity",
+        "type" : "string",
+        "updatable" : false,
+        "mandatory" : false,
+        "queryable" : true,
+        "allowChanges" : "never",
+        "title" : "Source Transaction Quantity",
+        "annotations" : {
+          "description" : "The quantity of the project cost transaction as captured in the originating supply chain cost transaction."
+        }
+      }, {
+        "name" : "SourceDistributionLayerReference",
+        "type" : "integer",
+        "updatable" : false,
+        "mandatory" : false,
+        "queryable" : true,
+        "allowChanges" : "never",
+        "precision" : 18,
+        "title" : "Source Distribution Layer Reference",
+        "annotations" : {
+          "description" : "The distribution layer identifier of the supply chain cost transaction associated with a project cost transaction."
+        }
+      }, {
+        "name" : "SourceTransactionType",
+        "type" : "string",
+        "updatable" : false,
+        "mandatory" : false,
+        "queryable" : true,
+        "allowChanges" : "never",
+        "hasDefaultValueExpression" : true,
+        "title" : "Source Transaction Type",
+        "annotations" : {
+          "description" : "The name of the transaction type associated with a project cost transaction as captured in the originating Supply Chain Management application."
+        }
+      }, {
+        "name" : "ProjectRoleId",
+        "type" : "integer",
+        "updatable" : true,
+        "mandatory" : false,
+        "queryable" : true,
+        "allowChanges" : "always",
+        "precision" : 18,
+        "title" : "Project Role ID",
+        "annotations" : {
+          "description" : "Identifier of the project role associated with the unprocessed cost. You can enter a value for either this attribute or Project Role Name, but you don't need to enter both while creating an unprocessed cost. The project role must be active on the expenditure item date."
+        }
+      }, {
+        "name" : "ProjectRoleName",
+        "type" : "string",
+        "updatable" : true,
+        "mandatory" : false,
+        "queryable" : true,
+        "allowChanges" : "always",
+        "precision" : 240,
+        "title" : "Project Role Name",
+        "controlType" : "combo_lov",
+        "maxLength" : "240",
+        "lov" : {
+          "attributeMap" : [ {
+            "source" : "ProjectRoleName",
+            "target" : "ProjectRoleName"
+          }, {
+            "source" : "ProjectRoleId",
+            "target" : "ProjectRoleId",
+            "derived" : true
+          } ],
+          "displayAttributes" : [ "ProjectRoleName", "ProjectRoleId" ]
+        },
+        "annotations" : {
+          "description" : "A classification of the relationship between a person and the project associated with the unprocessed cost, such as Consultant or Technical Lead. You can enter a value for either this attribute or Project Role ID, but you don't need to enter both while creating an unprocessed cost. The project role must be active on the expenditure item date."
+        }
+      } ],
+      "collection" : {
+        "rangeSize" : 25,
+        "finders" : [ {
+          "name" : "PrimaryKey",
+          "attributes" : [ {
+            "name" : "UnprocessedTransactionReferenceId",
+            "type" : "integer",
+            "updatable" : true,
+            "mandatory" : true,
+            "queryable" : true,
+            "allowChanges" : "never",
+            "precision" : 18,
+            "hasDefaultValueExpression" : true,
+            "title" : "Unprocessed Transaction Reference",
+            "properties" : {
+              "fnd:GLOBALLY_UNIQUE" : "true"
+            }
+          } ]
+        } ],
+        "links" : [ {
+          "rel" : "self",
+          "href" : "https://fa-eubg-test-saasfademo1.ds-fa.oraclepdemos.com:443/fscmRestApi/resources/11.13.18.05/unprocessedProjectCosts",
+          "name" : "self",
+          "kind" : "collection"
+        } ],
+        "actions" : [ {
+          "name" : "get",
+          "method" : "GET",
+          "responseType" : [ "application/vnd.oracle.adf.resourcecollection+json", "application/json" ]
+        }, {
+          "name" : "create",
+          "method" : "POST",
+          "requestType" : [ "application/vnd.oracle.adf.resourceitem+json", "application/json" ],
+          "responseType" : [ "application/vnd.oracle.adf.resourceitem+json", "application/json" ]
+        }, {
+          "name" : "upsert",
+          "method" : "POST",
+          "header" : "Upsert-Mode=true",
+          "requestType" : [ "application/vnd.oracle.adf.resourceitem+json", "application/json" ],
+          "responseType" : [ "application/vnd.oracle.adf.resourceitem+json", "application/json" ]
+        } ]
+      },
+      "item" : {
+        "links" : [ {
+          "rel" : "child",
+          "href" : "https://fa-eubg-test-saasfademo1.ds-fa.oraclepdemos.com:443/fscmRestApi/resources/11.13.18.05/unprocessedProjectCosts/{id}/child/Errors",
+          "name" : "Errors",
+          "kind" : "collection",
+          "cardinality" : {
+            "value" : "1 to *",
+            "sourceAttributes" : "UnprocessedTransactionReferenceId",
+            "destinationAttributes" : "SourceTransactionId"
+          }
+        }, {
+          "rel" : "child",
+          "href" : "https://fa-eubg-test-saasfademo1.ds-fa.oraclepdemos.com:443/fscmRestApi/resources/11.13.18.05/unprocessedProjectCosts/{id}/child/ProjectStandardCostCollectionFlexfields",
+          "name" : "ProjectStandardCostCollectionFlexfields",
+          "kind" : "collection",
+          "cardinality" : {
+            "value" : "1 to 1",
+            "sourceAttributes" : "UnprocessedTransactionReferenceId",
+            "destinationAttributes" : "TxnInterfaceId"
+          }
+        }, {
+          "rel" : "child",
+          "href" : "https://fa-eubg-test-saasfademo1.ds-fa.oraclepdemos.com:443/fscmRestApi/resources/11.13.18.05/unprocessedProjectCosts/{id}/child/UnprocessedCostRestDFF",
+          "name" : "UnprocessedCostRestDFF",
+          "kind" : "collection",
+          "cardinality" : {
+            "value" : "1 to 1",
+            "sourceAttributes" : "UnprocessedTransactionReferenceId",
+            "destinationAttributes" : "TxnInterfaceId"
+          }
+        }, {
+          "rel" : "self",
+          "href" : "https://fa-eubg-test-saasfademo1.ds-fa.oraclepdemos.com:443/fscmRestApi/resources/11.13.18.05/unprocessedProjectCosts/{id}",
+          "name" : "self",
+          "kind" : "item"
+        }, {
+          "rel" : "canonical",
+          "href" : "https://fa-eubg-test-saasfademo1.ds-fa.oraclepdemos.com:443/fscmRestApi/resources/11.13.18.05/unprocessedProjectCosts/{id}",
+          "name" : "canonical",
+          "kind" : "item"
+        } ],
+        "actions" : [ {
+          "name" : "get",
+          "method" : "GET",
+          "responseType" : [ "application/vnd.oracle.adf.resourceitem+json", "application/json" ]
+        }, {
+          "name" : "update",
+          "method" : "PATCH",
+          "requestType" : [ "application/vnd.oracle.adf.resourceitem+json", "application/json" ],
+          "responseType" : [ "application/vnd.oracle.adf.resourceitem+json", "application/json" ]
+        }, {
+          "name" : "delete",
+          "method" : "DELETE"
+        } ]
+      },
+      "annotations" : {
+        "description" : "The Unprocessed Project Costs resource is used to view, create, update, and delete unprocessed project cost transactions. These unprocessed costs can be processed into project costs by invoking a custom operation."
+      },
+      "children" : {
+        "Errors" : {
+          "discrColumnType" : false,
+          "attributes" : [ {
+            "name" : "TransactionErrorId",
+            "type" : "integer",
+            "updatable" : false,
+            "mandatory" : true,
+            "queryable" : true,
+            "allowChanges" : "never",
+            "precision" : 18,
+            "hasDefaultValueExpression" : true,
+            "title" : "Error ID",
+            "properties" : {
+              "fnd:GLOBALLY_UNIQUE" : "true"
+            },
+            "annotations" : {
+              "description" : "Identifier of the error due to which the unprocessed cost was rejected."
+            }
+          }, {
+            "name" : "SourceTransactionId",
+            "type" : "integer",
+            "updatable" : false,
+            "mandatory" : true,
+            "queryable" : true,
+            "allowChanges" : "never",
+            "precision" : 18,
+            "title" : "Transaction Number",
+            "annotations" : {
+              "description" : "Identifier of the unprocessed cost."
+            }
+          }, {
+            "name" : "ErrorStage",
+            "type" : "string",
+            "updatable" : false,
+            "mandatory" : true,
+            "queryable" : true,
+            "allowChanges" : "never",
+            "precision" : 80,
+            "title" : "Error Stage",
+            "maxLength" : "80",
+            "annotations" : {
+              "description" : "The stage during processing in which an unprocessed cost is rejected from being processed. Processing can resume from the error stage. A list of valid values is defined in the lookup type PJC_TI_STAGE. There is no default value while creating an unprocessed cost."
+            }
+          }, {
+            "name" : "ErrorStageCode",
+            "type" : "string",
+            "updatable" : true,
+            "mandatory" : true,
+            "inputRequired" : true,
+            "queryable" : true,
+            "allowChanges" : "always",
+            "precision" : 20,
+            "title" : "Error Stage Code",
+            "maxLength" : "20",
+            "annotations" : {
+              "description" : "Identifies the stage during processing in which an unprocessed cost is rejected from being processed. Processing can resume from the error stage. A list of valid values is defined in the lookup type PJC_TI_STAGE. There is no default value while creating an unprocessed cost."
+            }
+          }, {
+            "name" : "RejectionType",
+            "type" : "string",
+            "updatable" : false,
+            "mandatory" : true,
+            "queryable" : true,
+            "allowChanges" : "never",
+            "precision" : 80,
+            "title" : "Rejection Type",
+            "maxLength" : "80",
+            "annotations" : {
+              "description" : "Indicates the type of the rejection, for example, Error or Warning."
+            }
+          }, {
+            "name" : "MessageName",
+            "type" : "string",
+            "updatable" : true,
+            "mandatory" : false,
+            "queryable" : true,
+            "allowChanges" : "always",
+            "precision" : 30,
+            "title" : "Message Name",
+            "maxLength" : "30",
+            "annotations" : {
+              "description" : "Name that identifies the message uniquely."
+            }
+          }, {
+            "name" : "MessageText",
+            "type" : "string",
+            "updatable" : false,
+            "mandatory" : true,
+            "queryable" : true,
+            "allowChanges" : "never",
+            "precision" : 240,
+            "title" : "Message Text",
+            "maxLength" : "240",
+            "annotations" : {
+              "description" : "Text of the message that indicates the cause and resolution of the rejection of the unprocessed project cost."
+            }
+          }, {
+            "name" : "MessageUserDetails",
+            "type" : "string",
+            "updatable" : false,
+            "mandatory" : false,
+            "queryable" : true,
+            "allowChanges" : "never",
+            "precision" : 4000,
+            "title" : "Message Details",
+            "maxLength" : "4000",
+            "annotations" : {
+              "description" : "Additional information about the cause and resolution of the rejection of the unprocessed project cost."
+            }
+          }, {
+            "name" : "MessageCause",
+            "type" : "string",
+            "updatable" : false,
+            "mandatory" : false,
+            "queryable" : true,
+            "allowChanges" : "never",
+            "precision" : 4000,
+            "title" : "Message Cause",
+            "maxLength" : "4000",
+            "annotations" : {
+              "description" : "Reason due to which the unprocessed project cost was rejected."
+            }
+          }, {
+            "name" : "MessageUserAction",
+            "type" : "string",
+            "updatable" : false,
+            "mandatory" : false,
+            "queryable" : true,
+            "allowChanges" : "never",
+            "precision" : 4000,
+            "title" : "Message Action",
+            "maxLength" : "4000",
+            "annotations" : {
+              "description" : "The action that you must perform to resolve the issue and make the unprocessed project cost eligible for processing."
+            }
+          }, {
+            "name" : "MessageAdministratorAction",
+            "type" : "string",
+            "updatable" : false,
+            "mandatory" : false,
+            "queryable" : true,
+            "allowChanges" : "never",
+            "precision" : 4000,
+            "title" : "Root Cause Message Administrator Action",
+            "maxLength" : "4000",
+            "annotations" : {
+              "description" : "The action that the administrator must perform to resolve the rejection and make the unprocessed cost eligible for processing."
+            }
+          }, {
+            "name" : "MessageAdministratorDetails",
+            "type" : "string",
+            "updatable" : false,
+            "mandatory" : false,
+            "queryable" : true,
+            "allowChanges" : "never",
+            "precision" : 4000,
+            "title" : "Root Cause Message Administrator Details",
+            "maxLength" : "4000",
+            "annotations" : {
+              "description" : "Additional information provided to administrators about the rejection of the transaction."
+            }
+          }, {
+            "name" : "ProcessId",
+            "type" : "integer",
+            "updatable" : false,
+            "mandatory" : false,
+            "queryable" : true,
+            "allowChanges" : "never",
+            "precision" : 18,
+            "title" : "Process ID",
+            "annotations" : {
+              "description" : "Identifier of the scheduled process during which the unprocessed cost was rejected."
+            }
+          } ],
+          "collection" : {
+            "rangeSize" : 1,
+            "finders" : [ {
+              "name" : "PrimaryKey",
+              "attributes" : [ {
+                "name" : "TransactionErrorId",
+                "type" : "integer",
+                "updatable" : true,
+                "mandatory" : true,
+                "queryable" : true,
+                "allowChanges" : "never",
+                "precision" : 18,
+                "hasDefaultValueExpression" : true,
+                "title" : "Error ID",
+                "properties" : {
+                  "fnd:GLOBALLY_UNIQUE" : "true"
+                }
+              } ]
+            } ],
+            "links" : [ {
+              "rel" : "self",
+              "href" : "https://fa-eubg-test-saasfademo1.ds-fa.oraclepdemos.com:443/fscmRestApi/resources/11.13.18.05/unprocessedProjectCosts/{id}/child/Errors",
+              "name" : "self",
+              "kind" : "collection"
+            } ],
+            "actions" : [ {
+              "name" : "get",
+              "method" : "GET",
+              "responseType" : [ "application/vnd.oracle.adf.resourcecollection+json", "application/json" ]
+            } ]
+          },
+          "item" : {
+            "links" : [ {
+              "rel" : "self",
+              "href" : "https://fa-eubg-test-saasfademo1.ds-fa.oraclepdemos.com:443/fscmRestApi/resources/11.13.18.05/unprocessedProjectCosts/{id}/child/Errors/{id}",
+              "name" : "self",
+              "kind" : "item"
+            }, {
+              "rel" : "parent",
+              "href" : "https://fa-eubg-test-saasfademo1.ds-fa.oraclepdemos.com:443/fscmRestApi/resources/11.13.18.05/unprocessedProjectCosts/{id}",
+              "name" : "parent",
+              "kind" : "item"
+            }, {
+              "rel" : "canonical",
+              "href" : "https://fa-eubg-test-saasfademo1.ds-fa.oraclepdemos.com:443/fscmRestApi/resources/11.13.18.05/unprocessedProjectCosts/{id}/child/Errors/{id}",
+              "name" : "canonical",
+              "kind" : "item"
+            } ],
+            "actions" : [ {
+              "name" : "get",
+              "method" : "GET",
+              "responseType" : [ "application/vnd.oracle.adf.resourceitem+json", "application/json" ]
+            } ]
+          },
+          "annotations" : {
+            "description" : "The Errors resource is used to view the errors due to which unprocessed costs couldn't be processed into project costs."
+          },
+          "links" : [ {
+            "rel" : "self",
+            "href" : "https://fa-eubg-test-saasfademo1.ds-fa.oraclepdemos.com:443/fscmRestApi/resources/11.13.18.05/unprocessedProjectCosts/{id}/child/Errors/describe",
+            "name" : "self",
+            "kind" : "describe"
+          }, {
+            "rel" : "canonical",
+            "href" : "https://fa-eubg-test-saasfademo1.ds-fa.oraclepdemos.com:443/fscmRestApi/resources/11.13.18.05/unprocessedProjectCosts/{id}/child/Errors/describe",
+            "name" : "canonical",
+            "kind" : "describe"
+          } ]
+        },
+        "ProjectStandardCostCollectionFlexfields" : {
+          "discrColumnType" : true,
+          "properties" : {
+            "FND_ACFF_ApplicationID" : "10036",
+            "FND_ACFF_ApplicationShortName" : "PJC",
+            "FND_ACFF_Delimiter" : "~",
+            "FND_ACFF_ModelID" : "DFF_PJC_PROJECTS_5FSTD_5FCOST_5FCOLLECTION_PROJECTS_5FSTD_5FCOST_5FCOLLECTION_PJC_5FTXN_5FXFACE_5FALL",
+            "FND_ACFF_Title" : "Project Costing Details",
+            "FND_ACFF_Type" : "DFF",
+            "FlexMetaEmpty" : "false",
+            "FlexMetaShownContextSeg" : "true",
+            "FlexMetaShownGlobalNum" : "0"
+          },
+          "attributes" : [ {
+            "name" : "TxnInterfaceId",
+            "type" : "integer",
+            "updatable" : false,
+            "mandatory" : true,
+            "queryable" : true,
+            "allowChanges" : "never",
+            "precision" : 18,
+            "hasDefaultValueExpression" : true,
+            "title" : "Unprocessed Expenditure Item Number",
+            "includeInCompactView" : true,
+            "properties" : {
+              "DISPLAYHINT" : "Hide",
+              "fnd:GLOBALLY_UNIQUE" : "true"
+            }
+          }, {
+            "name" : "__FLEX_Context",
+            "type" : "string",
+            "updatable" : true,
+            "mandatory" : false,
+            "queryable" : true,
+            "allowChanges" : "always",
+            "precision" : 40,
+            "defaultValue" : "PJC_All",
+            "title" : "Context Value",
+            "controlType" : "choice",
+            "includeInCompactView" : true,
+            "maxLength" : "40",
+            "properties" : {
+              "DESCRIPTION" : "Context Value",
+              "DISPLAYWIDTH" : "30",
+              "FND_ACFF_AkaAttrName" : "__FLEX_Context_DisplayValue",
+              "FND_ACFF_IsDiscriminator" : "true",
+              "FND_ACFF_JavaType" : "java.lang.String",
+              "FND_ACFF_MaximumLength" : "1024",
+              "FND_ACFF_PreferredDisplayType" : "LOV",
+              "FND_ACFF_ValueSetInfo" : "_FLEX_ContextValueSet_Internal#INDEPENDENT",
+              "TOOLTIP" : "Context Value"
+            },
+            "lov" : {
+              "attributeMap" : [ {
+                "source" : "ContextCode",
+                "target" : "__FLEX_Context"
+              } ],
+              "displayAttributes" : [ "Name" ],
+              "lovResourcePath" : [ {
+                "resource" : "FlexFndDffDescriptiveFlexfieldContexts",
+                "filter" : "?finder=ValidValuesFinder%3BBind_ApplicationId%3D10036%2CBind_DescriptiveFlexfieldCode%3DPROJECTS_STD_COST_COLLECTION"
+              } ]
+            }
+          }, {
+            "name" : "__FLEX_Context_DisplayValue",
+            "type" : "string",
+            "updatable" : true,
+            "mandatory" : false,
+            "queryable" : true,
+            "allowChanges" : "always",
+            "hasDefaultValueExpression" : true,
+            "title" : "Context Value",
+            "properties" : {
+              "DESCRIPTION" : "Context Value",
+              "DISPLAYHINT" : "Hide",
+              "DISPLAYWIDTH" : "30",
+              "FND_ACFF_AkaRealSegmentAttrName" : "__FLEX_Context",
+              "FND_ACFF_IsReadOnly" : "true",
+              "FND_ACFF_JavaType" : "java.lang.String",
+              "FND_ACFF_ListDisplayAttrName" : "Name",
+              "FND_ACFF_MaximumLength" : "1024",
+              "FND_ACFF_PreferredDisplayType" : "LOV",
+              "TOOLTIP" : "Context Value",
+              "updateable" : "false"
+            },
+            "lov" : {
+              "attributeMap" : [ {
+                "source" : "Name",
+                "target" : "__FLEX_Context_DisplayValue"
+              }, {
+                "source" : "ContextCode",
+                "target" : "__FLEX_Context",
+                "derived" : true
+              } ],
+              "displayAttributes" : [ "Name", "Description" ],
+              "lovResourcePath" : [ {
+                "resource" : "FlexFndDffDescriptiveFlexfieldContexts",
+                "filter" : "?finder=ValidValuesFinder%3BBind_ApplicationId%3D10036%2CBind_DescriptiveFlexfieldCode%3DPROJECTS_STD_COST_COLLECTION"
+              } ]
+            }
+          } ],
+          "collection" : {
+            "rangeSize" : 0,
+            "finders" : [ {
+              "name" : "PrimaryKey",
+              "attributes" : [ {
+                "name" : "TxnInterfaceId",
+                "type" : "integer",
+                "updatable" : true,
+                "mandatory" : true,
+                "queryable" : true,
+                "allowChanges" : "never",
+                "precision" : 18,
+                "hasDefaultValueExpression" : true,
+                "title" : "Unprocessed Expenditure Item Number",
+                "includeInCompactView" : true,
+                "properties" : {
+                  "DISPLAYHINT" : "Hide",
+                  "fnd:GLOBALLY_UNIQUE" : "true"
+                }
+              } ]
+            } ],
+            "links" : [ {
+              "rel" : "self",
+              "href" : "https://fa-eubg-test-saasfademo1.ds-fa.oraclepdemos.com:443/fscmRestApi/resources/11.13.18.05/unprocessedProjectCosts/{id}/child/ProjectStandardCostCollectionFlexfields",
+              "name" : "self",
+              "kind" : "collection"
+            } ],
+            "actions" : [ {
+              "name" : "get",
+              "method" : "GET",
+              "responseType" : [ "application/vnd.oracle.adf.resourcecollection+json", "application/json" ]
+            }, {
+              "name" : "create",
+              "method" : "POST",
+              "requestType" : [ "application/vnd.oracle.adf.resourceitem+json", "application/json" ],
+              "responseType" : [ "application/vnd.oracle.adf.resourceitem+json", "application/json" ]
+            }, {
+              "name" : "upsert",
+              "method" : "POST",
+              "header" : "Upsert-Mode=true",
+              "requestType" : [ "application/vnd.oracle.adf.resourceitem+json", "application/json" ],
+              "responseType" : [ "application/vnd.oracle.adf.resourceitem+json", "application/json" ]
+            } ]
+          },
+          "item" : {
+            "links" : [ {
+              "rel" : "self",
+              "href" : "https://fa-eubg-test-saasfademo1.ds-fa.oraclepdemos.com:443/fscmRestApi/resources/11.13.18.05/unprocessedProjectCosts/{id}/child/ProjectStandardCostCollectionFlexfields/{id}",
+              "name" : "self",
+              "kind" : "item"
+            }, {
+              "rel" : "parent",
+              "href" : "https://fa-eubg-test-saasfademo1.ds-fa.oraclepdemos.com:443/fscmRestApi/resources/11.13.18.05/unprocessedProjectCosts/{id}",
+              "name" : "parent",
+              "kind" : "item"
+            }, {
+              "rel" : "canonical",
+              "href" : "https://fa-eubg-test-saasfademo1.ds-fa.oraclepdemos.com:443/fscmRestApi/resources/11.13.18.05/unprocessedProjectCosts/{id}/child/ProjectStandardCostCollectionFlexfields/{id}",
+              "name" : "canonical",
+              "kind" : "item"
+            } ],
+            "actions" : [ {
+              "name" : "get",
+              "method" : "GET",
+              "responseType" : [ "application/vnd.oracle.adf.resourceitem+json", "application/json" ]
+            }, {
+              "name" : "update",
+              "method" : "PATCH",
+              "requestType" : [ "application/vnd.oracle.adf.resourceitem+json", "application/json" ],
+              "responseType" : [ "application/vnd.oracle.adf.resourceitem+json", "application/json" ]
+            } ]
+          },
+          "subtypes" : {
+            "discriminator" : "__FLEX_Context",
+            "mapping" : {
+              "$ref" : "https://fa-eubg-test-saasfademo1.ds-fa.oraclepdemos.com:443/fscmRestApi/resources/11.13.18.05/unprocessedProjectCosts/describe?polymorphicType=unprocessedProjectCosts.ProjectStandardCostCollectionFlexfields"
+            }
+          },
+          "links" : [ {
+            "rel" : "self",
+            "href" : "https://fa-eubg-test-saasfademo1.ds-fa.oraclepdemos.com:443/fscmRestApi/resources/11.13.18.05/unprocessedProjectCosts/{id}/child/ProjectStandardCostCollectionFlexfields/describe",
+            "name" : "self",
+            "kind" : "describe"
+          }, {
+            "rel" : "canonical",
+            "href" : "https://fa-eubg-test-saasfademo1.ds-fa.oraclepdemos.com:443/fscmRestApi/resources/11.13.18.05/unprocessedProjectCosts/{id}/child/ProjectStandardCostCollectionFlexfields/describe",
+            "name" : "canonical",
+            "kind" : "describe"
+          }, {
+            "rel" : "lov",
+            "href" : "https://fa-eubg-test-saasfademo1.ds-fa.oraclepdemos.com:443/fscmRestApi/resources/11.13.18.05/FlexFndDffDescriptiveFlexfieldContexts",
+            "name" : "FlexFndDffDescriptiveFlexfieldContexts",
+            "kind" : "collection"
+          } ]
+        },
+        "UnprocessedCostRestDFF" : {
+          "discrColumnType" : true,
+          "properties" : {
+            "FND_ACFF_ApplicationID" : "10036",
+            "FND_ACFF_ApplicationShortName" : "PJC",
+            "FND_ACFF_Delimiter" : ".",
+            "FND_ACFF_ModelID" : "DFF_PJC_PJC_5FTXN_5FXFACE_5FDESC_5FFLEX_PJC_5FTXN_5FXFACE_5FALL_PJC_5FTXN_5FXFACE_5FALL",
+            "FND_ACFF_Title" : "Project Unprocessed Expenditure Item",
+            "FND_ACFF_Type" : "DFF",
+            "FlexMetaEmpty" : "true",
+            "FlexMetaShownContextSeg" : "false",
+            "FlexMetaShownGlobalNum" : "0"
+          },
+          "attributes" : [ {
+            "name" : "TxnInterfaceId",
+            "type" : "integer",
+            "updatable" : false,
+            "mandatory" : true,
+            "queryable" : true,
+            "allowChanges" : "never",
+            "precision" : 18,
+            "hasDefaultValueExpression" : true,
+            "title" : "Unprocessed Expenditure Item Number",
+            "includeInCompactView" : true,
+            "properties" : {
+              "DISPLAYHINT" : "Hide",
+              "fnd:GLOBALLY_UNIQUE" : "true"
+            }
+          }, {
+            "name" : "__FLEX_Context",
+            "type" : "string",
+            "updatable" : true,
+            "mandatory" : false,
+            "queryable" : true,
+            "allowChanges" : "always",
+            "precision" : 30,
+            "title" : "Context Prompt",
+            "controlType" : "choice",
+            "includeInCompactView" : true,
+            "maxLength" : "30",
+            "properties" : {
+              "DESCRIPTION" : "Context Prompt",
+              "DISPLAYHINT" : "Hide",
+              "DISPLAYWIDTH" : "30",
+              "FND_ACFF_AkaAttrName" : "__FLEX_Context_DisplayValue",
+              "FND_ACFF_IsDiscriminator" : "true",
+              "FND_ACFF_JavaType" : "java.lang.String",
+              "FND_ACFF_MaximumLength" : "1024",
+              "FND_ACFF_PreferredDisplayType" : "HIDDEN",
+              "FND_ACFF_ValueSetInfo" : "_FLEX_ContextValueSet_Internal#INDEPENDENT",
+              "TOOLTIP" : "Context Prompt"
+            },
+            "lov" : {
+              "attributeMap" : [ {
+                "source" : "ContextCode",
+                "target" : "__FLEX_Context"
+              } ],
+              "displayAttributes" : [ "Name" ],
+              "lovResourcePath" : [ {
+                "resource" : "FlexFndDffDescriptiveFlexfieldContexts",
+                "filter" : "?finder=ValidValuesFinder%3BBind_ApplicationId%3D10036%2CBind_DescriptiveFlexfieldCode%3DPJC_TXN_XFACE_DESC_FLEX"
+              } ]
+            }
+          }, {
+            "name" : "__FLEX_Context_DisplayValue",
+            "type" : "string",
+            "updatable" : true,
+            "mandatory" : false,
+            "queryable" : true,
+            "allowChanges" : "always",
+            "hasDefaultValueExpression" : true,
+            "title" : "Context Prompt",
+            "properties" : {
+              "DESCRIPTION" : "Context Prompt",
+              "DISPLAYHINT" : "Hide",
+              "DISPLAYWIDTH" : "30",
+              "FND_ACFF_AkaRealSegmentAttrName" : "__FLEX_Context",
+              "FND_ACFF_IsReadOnly" : "true",
+              "FND_ACFF_JavaType" : "java.lang.String",
+              "FND_ACFF_ListDisplayAttrName" : "Name",
+              "FND_ACFF_MaximumLength" : "1024",
+              "FND_ACFF_PreferredDisplayType" : "HIDDEN",
+              "TOOLTIP" : "Context Prompt",
+              "updateable" : "false"
+            },
+            "lov" : {
+              "attributeMap" : [ {
+                "source" : "Name",
+                "target" : "__FLEX_Context_DisplayValue"
+              }, {
+                "source" : "ContextCode",
+                "target" : "__FLEX_Context",
+                "derived" : true
+              } ],
+              "displayAttributes" : [ "Name", "Description" ],
+              "lovResourcePath" : [ {
+                "resource" : "FlexFndDffDescriptiveFlexfieldContexts",
+                "filter" : "?finder=ValidValuesFinder%3BBind_ApplicationId%3D10036%2CBind_DescriptiveFlexfieldCode%3DPJC_TXN_XFACE_DESC_FLEX"
+              } ]
+            }
+          } ],
+          "collection" : {
+            "rangeSize" : 0,
+            "finders" : [ {
+              "name" : "PrimaryKey",
+              "attributes" : [ {
+                "name" : "TxnInterfaceId",
+                "type" : "integer",
+                "updatable" : true,
+                "mandatory" : true,
+                "queryable" : true,
+                "allowChanges" : "never",
+                "precision" : 18,
+                "hasDefaultValueExpression" : true,
+                "title" : "Unprocessed Expenditure Item Number",
+                "includeInCompactView" : true,
+                "properties" : {
+                  "DISPLAYHINT" : "Hide",
+                  "fnd:GLOBALLY_UNIQUE" : "true"
+                }
+              } ]
+            } ],
+            "links" : [ {
+              "rel" : "self",
+              "href" : "https://fa-eubg-test-saasfademo1.ds-fa.oraclepdemos.com:443/fscmRestApi/resources/11.13.18.05/unprocessedProjectCosts/{id}/child/UnprocessedCostRestDFF",
+              "name" : "self",
+              "kind" : "collection"
+            } ],
+            "actions" : [ {
+              "name" : "get",
+              "method" : "GET",
+              "responseType" : [ "application/vnd.oracle.adf.resourcecollection+json", "application/json" ]
+            }, {
+              "name" : "create",
+              "method" : "POST",
+              "requestType" : [ "application/vnd.oracle.adf.resourceitem+json", "application/json" ],
+              "responseType" : [ "application/vnd.oracle.adf.resourceitem+json", "application/json" ]
+            }, {
+              "name" : "upsert",
+              "method" : "POST",
+              "header" : "Upsert-Mode=true",
+              "requestType" : [ "application/vnd.oracle.adf.resourceitem+json", "application/json" ],
+              "responseType" : [ "application/vnd.oracle.adf.resourceitem+json", "application/json" ]
+            } ]
+          },
+          "item" : {
+            "links" : [ {
+              "rel" : "self",
+              "href" : "https://fa-eubg-test-saasfademo1.ds-fa.oraclepdemos.com:443/fscmRestApi/resources/11.13.18.05/unprocessedProjectCosts/{id}/child/UnprocessedCostRestDFF/{id}",
+              "name" : "self",
+              "kind" : "item"
+            }, {
+              "rel" : "parent",
+              "href" : "https://fa-eubg-test-saasfademo1.ds-fa.oraclepdemos.com:443/fscmRestApi/resources/11.13.18.05/unprocessedProjectCosts/{id}",
+              "name" : "parent",
+              "kind" : "item"
+            }, {
+              "rel" : "canonical",
+              "href" : "https://fa-eubg-test-saasfademo1.ds-fa.oraclepdemos.com:443/fscmRestApi/resources/11.13.18.05/unprocessedProjectCosts/{id}/child/UnprocessedCostRestDFF/{id}",
+              "name" : "canonical",
+              "kind" : "item"
+            } ],
+            "actions" : [ {
+              "name" : "get",
+              "method" : "GET",
+              "responseType" : [ "application/vnd.oracle.adf.resourceitem+json", "application/json" ]
+            }, {
+              "name" : "update",
+              "method" : "PATCH",
+              "requestType" : [ "application/vnd.oracle.adf.resourceitem+json", "application/json" ],
+              "responseType" : [ "application/vnd.oracle.adf.resourceitem+json", "application/json" ]
+            } ]
+          },
+          "links" : [ {
+            "rel" : "self",
+            "href" : "https://fa-eubg-test-saasfademo1.ds-fa.oraclepdemos.com:443/fscmRestApi/resources/11.13.18.05/unprocessedProjectCosts/{id}/child/UnprocessedCostRestDFF/describe",
+            "name" : "self",
+            "kind" : "describe"
+          }, {
+            "rel" : "canonical",
+            "href" : "https://fa-eubg-test-saasfademo1.ds-fa.oraclepdemos.com:443/fscmRestApi/resources/11.13.18.05/unprocessedProjectCosts/{id}/child/UnprocessedCostRestDFF/describe",
+            "name" : "canonical",
+            "kind" : "describe"
+          }, {
+            "rel" : "lov",
+            "href" : "https://fa-eubg-test-saasfademo1.ds-fa.oraclepdemos.com:443/fscmRestApi/resources/11.13.18.05/FlexFndDffDescriptiveFlexfieldContexts",
+            "name" : "FlexFndDffDescriptiveFlexfieldContexts",
+            "kind" : "collection"
+          } ]
+        }
+      },
+      "links" : [ {
+        "rel" : "self",
+        "href" : "https://fa-eubg-test-saasfademo1.ds-fa.oraclepdemos.com:443/fscmRestApi/resources/11.13.18.05/unprocessedProjectCosts/describe",
+        "name" : "self",
+        "kind" : "describe"
+      }, {
+        "rel" : "canonical",
+        "href" : "https://fa-eubg-test-saasfademo1.ds-fa.oraclepdemos.com:443/fscmRestApi/resources/11.13.18.05/unprocessedProjectCosts/describe",
+        "name" : "canonical",
+        "kind" : "describe"
+      } ]
+    }
+  }
+}

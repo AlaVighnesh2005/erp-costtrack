@@ -211,13 +211,32 @@ def test_weekend_holiday_rates_present(c):
 
 def test_bonus_rate_edit_restore(c):
     a = c["admin"]
-    b = next(x for x in a.get("/master").json()["bonus_rates"] if x["bonus_type"] == "Safety")
-    payload = {k: b[k] for k in ("bonus_type", "basis", "amount", "effective_from")}
+    payload = {"bonus_type": "QA unused bonus", "basis": "per_occurrence", "amount": 10,
+               "effective_from": "2025-01-01", "effective_to": "2025-12-31"}
+    created = a.post("/bonus-rates", payload)
+    assert created.status_code == 200, created.text
+    rid = created.json()["id"]
     try:
-        r = a.put(f"/bonus-rates/{b['id']}", {**payload, "amount": 11})
+        r = a.put(f"/bonus-rates/{rid}", {**payload, "amount": 11})
         assert r.status_code == 200 and r.json()["amount"] == 11
     finally:
-        assert a.put(f"/bonus-rates/{b['id']}", payload).json()["amount"] == b["amount"]
+        assert a.put(f"/bonus-rates/{rid}", payload).json()["amount"] == payload["amount"]
+
+
+def test_new_bonus_type_and_overlapping_dates(c):
+    admin = c["admin"]
+    name = f"QA site bonus {SUF}"
+    rate = {"bonus_type": name, "basis": "per_day", "amount": 10, "create_type": True,
+            "effective_from": "2026-10-01", "effective_to": "2026-10-10"}
+    created = admin.post("/bonus-rates", rate)
+    assert created.status_code == 200, created.text
+    assert any(row["type"] == "BONUS_TYPE" and row["meaning"] == name for row in admin.get("/master").json()["lookups"])
+    conflict = admin.post("/bonus-rates", {**rate, "create_type": False, "effective_from": "2026-10-10"})
+    assert conflict.status_code == 409
+    assert conflict.json()["detail"]["rate_id"] == created.json()["id"]
+    later = admin.post("/bonus-rates", {**rate, "create_type": False, "effective_from": "2026-10-11", "effective_to": None})
+    assert later.status_code == 200, later.text
+    assert c["foreman"].post("/bonus-rates", rate).status_code == 403
 
 
 def test_equipment_down_requires_reason(c):

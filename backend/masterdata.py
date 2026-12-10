@@ -1,4 +1,4 @@
-from sqlalchemy import select, insert, func, or_, update as sql_update, delete as sql_delete
+from sqlalchemy import select, insert, func, literal, or_, union_all, update as sql_update, delete as sql_delete
 from sqlalchemy.exc import IntegrityError
 """Standalone master data: per-entity source modes, ERP-locked records, local CRUD, deactivate, bulk upload."""
 import re
@@ -8,9 +8,9 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
 try:
-    from backend.core import ACTIVE, audit, database_transaction, db, tables, new_id, now_iso, require_role
+    from backend.core import ACTIVE, audit, audit_row, database_transaction, db, tables, new_id, now_iso, require_role
 except ModuleNotFoundError:
-    from core import ACTIVE, audit, database_transaction, db, tables, new_id, now_iso, require_role
+    from core import ACTIVE, audit, audit_row, database_transaction, db, tables, new_id, now_iso, require_role
 
 md = APIRouter(prefix="/api/md", dependencies=[Depends(database_transaction)])
 EDITORS = ["admin", "master_data_admin"]
@@ -20,12 +20,12 @@ ENT = {
     "projects": {"key": ["number"], "req": ["number", "name"], "lo": ["site"], "ref": ("transactions", "project_number")},
     "tasks": {"key": ["project_number", "number"], "req": ["project_number", "number", "name"], "lo": ["allowed_types"], "ref": ("transactions", "task_number")},
     "employees": {"key": ["number"], "req": ["number", "name", "grade"], "lo": ["supervisor", "badge_id", "email", "mobile"], "ref": ("transactions", "lines.resource_number")},
-    "equipment": {"key": ["number"], "req": ["number", "name", "cls"], "lo": ["default_operator", "current_project"], "ref": ("transactions", "lines.resource_number")},
-    "items": {"key": ["number"], "req": ["number", "description", "uom"], "lo": ["default_store"], "ref": ("transactions", "lines.item_number")},
+    "equipment": {"key": ["number"], "req": ["number", "name", "cls"], "lo": ["default_operator", "current_project", "business_unit_name"], "ref": ("transactions", "lines.resource_number")},
+    "items": {"key": ["number"], "req": ["number", "description", "uom"], "lo": ["default_store", "business_unit_name"], "ref": ("transactions", "lines.item_number")},
     "stores": {"key": ["code"], "req": ["code", "name", "store_type"], "lo": [], "ref": None},
     "lookups": {"key": ["type", "code"], "req": ["type", "code", "meaning"], "lo": [], "ref": None},
 }
-SYS = {"id", "source", "external_id", "synced_at", "created_at", "created_by", "updated_at", "updated_by", "erp_id"}
+SYS = {"id", "source", "external_id", "synced_at", "created_at", "created_by", "updated_at", "updated_by", "erp_id", "roster_revision"}
 CODE = re.compile(r"^[A-Z0-9][A-Z0-9._/-]{0,29}$")
 
 
@@ -59,6 +59,8 @@ def _clean(entity: str, data: dict) -> dict:
     for k in ("unit_cost", "order"):
         if out.get(k) not in (None, ""):
             out[k] = float(out[k])
+    if out.get("unit_cost") == "":
+        out["unit_cost"] = None
     missing = [k for k in ENT[entity]["req"] if out.get(k) in (None, "")]
     if missing:
         raise ValueError(f"Required: {', '.join(missing)}")
@@ -91,6 +93,14 @@ async def _save(entity: str, data: dict, member: dict, existing: dict | None) ->
     """Returns (action, doc). Raises ValueError on rule violations."""
     e = ENT[entity]
     modes = await source_modes()
+    if entity in ("equipment", "items") and "business_unit_name" in data:
+        unit = str(data["business_unit_name"] or "").strip() or None
+        if unit and (not existing or unit != existing.get("business_unit_name")):
+            known = select(tables.projects.c.id).where(tables.projects.c.client == unit).exists()
+            configured = select(tables.erp_bu_config.c.id).where(tables.erp_bu_config.c.business_unit_name == unit).exists()
+            if not await db.scalar(select(or_(known, configured))):
+                raise ValueError("Choose a Business Unit from a project or ERP configuration.")
+        data = {**data, "business_unit_name": unit}
     if existing:
         if is_erp(existing):
             bad = [k for k, v in data.items() if k not in e["lo"] and k not in SYS and existing.get(k) != v and v not in (None, "")]
@@ -119,13 +129,13 @@ async def _save(entity: str, data: dict, member: dict, existing: dict | None) ->
 @md.get("/summary")
 async def summary(member: dict = Depends(require_role(*ACTIVE))):
     modes = await source_modes()
-    out = []
-    for e in ENT:
-        out.append({"entity": e, "mode": modes[e], "total": await db.scalar(select(func.count()).select_from(getattr(tables, e))),
-                    "erp": await db.scalar(select(func.count()).select_from(getattr(tables, e)).where(getattr(tables, e).c['source'] == 'oracle')),
-                    "inactive": await db.scalar(select(func.count()).select_from(getattr(tables, e)).where(getattr(tables, e).c['status'] == 'Inactive'))})
+    counts = await db.all(union_all(*(select(literal(table.name).label("entity"), func.count().label("total"),
+        func.count().filter(table.c.source == "oracle").label("erp"),
+        func.count().filter(table.c.status == "Inactive").label("inactive")).select_from(table)
+        for table in (getattr(tables, entity) for entity in ENT))))
     conflicts = await db.scalar(select(func.count()).select_from(tables.erp_conflicts).where(tables.erp_conflicts.c['resolved'].is_distinct_from(True)))
-    return {"entities": out, "conflicts": conflicts}
+    by_entity = {row["entity"]: row for row in counts}
+    return {"entities": [{**by_entity[entity], "mode": modes[entity]} for entity in ENT], "conflicts": conflicts}
 
 
 class ModesIn(BaseModel):
@@ -167,8 +177,32 @@ async def list_entity(entity: str, q: str = "", status: str = "", source: str = 
         if "type" in table.c:
             flt.append(table.c.type == type)
     total = await db.scalar(select(func.count()).select_from(getattr(tables, entity)).where(*flt))
-    rows = await db.all(select(getattr(tables, entity)).where(*flt).order_by(getattr(tables, entity).c[e['key'][-1]].asc()).limit(500))
+    query = select(table)
+    if entity == "items" and member["role"] == "foreman":
+        query = select(*(col for col in table.c if col.name != "unit_cost"))
+    rows = await db.all(query.where(*flt).order_by(table.c[e['key'][-1]].asc()).limit(500))
     return {"total": total, "rows": rows, "lo": e["lo"], "mode": (await source_modes())[entity]}
+
+
+@md.get("/{entity}/{rid}/history")
+async def record_history(entity: str, rid: str, member: dict = Depends(require_role(*ACTIVE))):
+    _ent(entity)
+    record = getattr(tables, entity)
+    saved = await db.one(select(record.c.created_at, record.c.created_by, record.c.updated_at, record.c.updated_by)
+                         .where(record.c.id == rid))
+    if not saved:
+        raise HTTPException(404, "Not found")
+    log = tables.audit
+    events = await db.all(select(log.c.id, log.c.action, log.c.by, log.c.at)
+                          .where(log.c.entity == entity, log.c.entity_id == rid)
+                          .order_by(log.c.at.desc(), log.c.id.desc()).limit(100))
+    # Earlier bulk uploads saved the record timestamps and only one audit entry for the file.
+    if saved["created_at"] and not any((event["action"] or "").startswith("created") for event in events):
+        events.append({"id": "saved-creation", "action": "created", "by": saved["created_by"], "at": saved["created_at"]})
+    edited = saved["updated_at"]
+    if edited and not any((event["action"] or "").startswith(("updated", "status ")) and (event["at"] or "") >= edited for event in events):
+        events.append({"id": "saved-edit", "action": "updated", "by": saved["updated_by"], "at": edited})
+    return sorted(events, key=lambda event: event["at"] or "", reverse=True)
 
 
 @md.post("/{entity}")
@@ -178,7 +212,7 @@ async def create(entity: str, body: dict, member: dict = Depends(require_role(*E
         _, doc = await _save(entity, body, member, None)
     except ValueError as ex:
         raise HTTPException(400, str(ex))
-    await audit(entity, doc["id"], "created", member)
+    await audit(entity, doc["id"], "created", member, at=doc["created_at"])
     return doc
 
 
@@ -192,7 +226,7 @@ async def update(entity: str, rid: str, body: dict, member: dict = Depends(requi
         _, doc = await _save(entity, body, member, existing)
     except ValueError as ex:
         raise HTTPException(400, str(ex))
-    await audit(entity, rid, "updated", member)
+    await audit(entity, rid, "updated", member, at=doc["updated_at"])
     return doc
 
 
@@ -208,8 +242,10 @@ async def set_status(entity: str, rid: str, body: StatusIn, member: dict = Depen
         raise HTTPException(404, "Not found")
     if is_erp(doc):
         raise HTTPException(400, "ERP record - status is controlled by the ERP")
-    await db.execute(sql_update(getattr(tables, entity)).where(getattr(tables, entity).c['id'] == rid).values({'status': body.status, 'updated_at': now_iso(), 'updated_by': member.get('name')}))
-    await audit(entity, rid, f"status {body.status}", member)
+    updated_at = now_iso()
+    await db.execute(sql_update(getattr(tables, entity)).where(getattr(tables, entity).c['id'] == rid).values(
+        status=body.status, updated_at=updated_at, updated_by=member.get("name")))
+    await audit(entity, rid, f"status {body.status}", member, at=updated_at)
     return {"ok": True}
 
 
@@ -257,17 +293,23 @@ async def bulk(entity: str, body: BulkIn, member: dict = Depends(require_role(*E
     counts = {r: sum(1 for x in results if x["result"] == r) for r in ("new", "update", "error")}
     committed = 0
     if body.commit and (body.skip_errors or not counts["error"]):
+        events = []
         for r in results:
             if r["result"] in ("new", "update"):
                 try:
                     async with db.transaction() as connection:
                         async with connection.begin_nested():
-                            await _save(entity, r["_data"], member, r["_existing"])
+                            action, record = await _save(entity, r["_data"], member, r["_existing"])
+                    if action == "create":
+                        events.append(audit_row(entity, record["id"], "created via bulk upload", member, at=record["created_at"]))
+                    else:
+                        events.append(audit_row(entity, record["id"], "updated via bulk upload", member, at=record["updated_at"]))
                     committed += 1
                 except ValueError as ex:
                     r.update(result="error", error=str(ex))
                 except IntegrityError:
                     r.update(result="error", error="Record conflicts with existing or referenced master data")
+        await db.insert_many(tables.audit, events)
         await db.execute(insert(tables.md_uploads).values({'id': new_id(), 'entity': entity, 'by': member.get('name'), 'at': now_iso(), 'counts': counts, 'committed': committed}))
         await audit(entity, "bulk", f"bulk upload committed {committed}", member, counts)
     for r in results:

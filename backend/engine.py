@@ -1,5 +1,7 @@
 """Costing + validation + approval routing engine shared by labor, equipment and material."""
-from sqlalchemy import select, or_
+from datetime import date
+from sqlalchemy import select, or_, func
+from backend.cost_queries import active_conditions, material_usage, number
 try:
     from backend.core import db, tables
 except ModuleNotFoundError:
@@ -18,19 +20,97 @@ DEFAULT_SETTINGS = {
     "special_approver_role": "cost_controller",
     "currency": "USD",
     "oracle": {
-        "transaction_source": "CostBridge",
-        "document": {"labor": "Time Cards", "equipment": "Equipment Usage", "material": "Material Issues"},
-        "document_entry": {"labor": "Labor", "equipment": "Equipment", "material": "Material"},
+        "transaction_source": "External Time Entry System",
+        "document": {"labor": "Timecard", "equipment": "Equipment Usage", "material": "Material Issues"},
+        "document_entry": {"labor": "Straight Time", "equipment": "Equipment", "material": "Material"},
         "labor_uom": "Hours", "equipment_uom": "Hours",
     },
 }
+
+# ---------------------------------------------------------------------------
+# Oracle Fusion PPM mapping rules (single source of truth).
+# Used by build_cost_transactions() below AND by server._prepare_cost_payload_for_oracle(),
+# so lines that were already queued with old payloads are healed at push time.
+# ---------------------------------------------------------------------------
+ORACLE_TIME_ENTRY_SOURCE = "External Time Entry System"
+ORACLE_TIME_ENTRY_DOCUMENT = "Timecard"            # the only Document this source accepts
+ORACLE_LABOR_DOCUMENT_ENTRY = "Straight Time"      # verified live (labor, HTTP 201)
+# Legacy queue labels. A name's presence in Oracle does not verify its class/UOM
+# compatibility. Explicit nonlabor routing replaces these labels before POST.
+ORACLE_EXPENDITURE_TYPES = {
+    "labor": "Professional",
+    "equipment": "11 00 00 Equipment",
+    "material": "NEB-Material",
+}
+# Types accepted unchanged for non-labor kinds; anything else (e.g. "Equipment - Active", "Material") is replaced.
+ORACLE_VALID_NONLABOR_EXPENDITURE_TYPES = {
+    "equipment": frozenset({"11 00 00 Equipment"}),
+    "material": frozenset({"NEB-Material"}),
+}
+
+
+def oracle_payload_kind(payload: dict) -> str | None:
+    """Classify a stored cost payload: labor / equipment / material (None if unrecognisable)."""
+    if str(payload.get("PersonNumber") or "").strip():
+        return "labor"
+    if str(payload.get("NonlaborResource") or "").strip():
+        return "equipment"
+    if str(payload.get("InventoryItemNumber") or "").strip():
+        return "material"
+    return None
+
+
+def resolve_expenditure_type(kind: str, raw) -> str:
+    """Return an Oracle-valid Expenditure Type for the cost kind."""
+    value = raw.strip() if isinstance(raw, str) else ""
+    default = ORACLE_EXPENDITURE_TYPES[kind]
+    if kind == "labor":
+        # Unchanged behaviour: CostBridge labels and raw hour codes collapse to the verified labor type.
+        if not value or value.startswith("Labor - ") or value.upper() in ("REG", "OT"):
+            return default
+        return value
+    return value if value in ORACLE_VALID_NONLABOR_EXPENDITURE_TYPES[kind] else default
+
+
+def resolve_document(kind: str, transaction_source: str | None, document, document_entry) -> tuple[str, str]:
+    """Document / Document Entry pair that Oracle Unprocessed Costs accepts."""
+    if kind == "labor":
+        if not document or document in ("Time Cards", "Labor"):
+            document = ORACLE_TIME_ENTRY_DOCUMENT
+        if not document_entry or document_entry in ("Labor", "Timecard"):
+            document_entry = ORACLE_LABOR_DOCUMENT_ENTRY
+        return document, document_entry
+    # Labor routing cannot be reused for nonlabor. Push-time mapping selects the
+    # source/document/entry explicitly enabled for each kind and Business Unit.
+    return document, document_entry
+
+
+def apply_oracle_line_rules(prepared: dict, transaction_source: str | None, bu_config: dict | None, oracle_settings: dict | None) -> dict:
+    """Pure (no I/O) normalisation of Document, DocumentEntry, ExpenditureType and
+    NonlaborResourceOrganization for one outbound cost line. Returns the same dict."""
+    bu_config, oracle_settings = bu_config or {}, oracle_settings or {}
+    kind = oracle_payload_kind(prepared)
+    if kind is None:
+        return prepared  # the Oracle adapter rejects it with a clear error
+    if kind == "labor":
+        document = bu_config.get("labor_document") or prepared.get("Document") or (oracle_settings.get("document") or {}).get("labor")
+        entry = bu_config.get("labor_document_entry") or prepared.get("DocumentEntry") or (oracle_settings.get("document_entry") or {}).get("labor")
+    else:
+        document = prepared.get("Document") or (oracle_settings.get("document") or {}).get(kind)
+        entry = prepared.get("DocumentEntry") or (oracle_settings.get("document_entry") or {}).get(kind)
+    prepared["Document"], prepared["DocumentEntry"] = resolve_document(kind, transaction_source, document, entry)
+    prepared["ExpenditureType"] = prepared.get("CostBridgeHourExpenditureType") or resolve_expenditure_type(kind, prepared.get("ExpenditureType"))
+    return prepared
+
 
 PENDING = ["pending_step1", "pending_special", "pending_step2"]
 
 
 async def plan_rows(plan: dict, rtype: str) -> list[dict]:
     """Expected timesheet rows (one per resource x hour type) from a published crew plan."""
-    order = [h["code"] for h in await db.all(select(tables.hour_types).where(tables.hour_types.c['resource_type'] == rtype).order_by(tables.hour_types.c['order'].asc()).limit(50))]
+    hours = tables.hour_types
+    order = [h["code"] for h in await db.all(select(hours).where(hours.c.resource_type == rtype,
+        hours.c.active.is_(True)).order_by(hours.c["order"], hours.c.code))]
     rows = []
     for ln in plan["lines"]:
         if ln.get("resource_type") != rtype:
@@ -63,8 +143,9 @@ async def _apply_plan(tx: dict) -> bool:
             and all(ln["present"] and ln["hours"] == ln["planned_hours"] for ln in tx["lines"]))
 
 
-async def get_settings() -> dict:
-    s = await db.one(select(tables.settings).where(tables.settings.c['id'] == 'global'))
+async def get_settings(*, lock=False) -> dict:
+    query = select(tables.settings).where(tables.settings.c.id == "global")
+    s = await db.one(query.with_for_update(read=True) if lock else query)
     return s or DEFAULT_SETTINGS
 
 
@@ -76,19 +157,21 @@ def step_roles(status: str, s: dict) -> list[str]:
     }.get(status, [])
 
 
-async def price(tx: dict) -> dict:
+async def price(tx: dict, item_costs=None) -> dict:
     t = tx["type"]
     tc = cost = 0.0
     if t in ("labor", "equipment"):
         rmap = {}
-        for r in await db.all(select(tables.rate_cards).where(tables.rate_cards.c['resource_type'] == t, tables.rate_cards.c['effective_from'] <= tx['date']).limit(5000)):
-            if r.get("effective_to") and r["effective_to"] < tx["date"]:
-                continue
+        rates = tables.rate_cards
+        query = select(rates).where(rates.c.resource_type == t, rates.c.effective_from <= tx["date"],
+            or_(rates.c.effective_to.is_(None), rates.c.effective_to >= tx["date"]),
+            rates.c.hour_type.in_({line["hour_type"] for line in tx["lines"]})).limit(5000)
+        for r in await db.all(query.with_for_update(read=True)):
             k = (r["key"], r["hour_type"])
             if k not in rmap or r["effective_from"] > rmap[k]["effective_from"]:
                 rmap[k] = r
         coll = tables.employees if t == "labor" else tables.equipment
-        res = {r["number"]: r for r in await db.all(select(coll).limit(20000))}
+        res = {r["number"]: r for r in await db.all(select(coll).where(coll.c.number.in_({line["resource_number"] for line in tx["lines"]})).limit(20000))}
         for ln in tx["lines"]:
             r = res.get(ln["resource_number"], {})
             ln["resource_name"] = r.get("name", ln.get("resource_name", ln["resource_number"]))
@@ -98,22 +181,26 @@ async def price(tx: dict) -> dict:
             rate = round(rc["base_rate"] * rc.get("multiplier", 1) + rc.get("premium", 0), 2) if rc else 0.0
             ln["present"] = ln.get("present", True)
             hrs = float(ln.get("hours") or 0) if ln["present"] else 0.0
-            ln.update(hours=hrs, rate=rate, rate_key=key, rate_missing=rc is None, cost=round(hrs * rate, 2))
+            ln.update(hours=hrs, rate=rate, rate_key=key, rate_card_id=rc.get("id") if rc else None,
+                      rate_missing=rc is None, cost=round(hrs * rate, 2))
             tc += hrs
             cost += ln["cost"]
         bonus = round(sum(float(b.get("amount") or 0) for b in tx.get("bonuses", [])), 2)
         tx["totals"] = {"qty": round(tc, 2), "uom": "hrs", "cost": round(cost + bonus, 2), "bonus": bonus}
     else:
-        items = {i["number"]: i for i in await db.all(select(tables.items).limit(10000))}
+        items = {i["number"]: i for i in await db.all(select(tables.items).where(tables.items.c.number.in_({line["item_number"] for line in tx["lines"]})).limit(10000))}
+        if item_costs is not None:
+            items = {number: {**items.get(number, {}), **item} for number, item in item_costs.items()}
         uoms = set()
         for ln in tx["lines"]:
             it = items.get(ln["item_number"], {})
             issued, wasted, returned = (float(ln.get(k) or 0) for k in ("qty_issued", "qty_wasted", "qty_returned"))
             consumed = max(issued - returned, 0)
-            unit = float(it.get("unit_cost", 0))
+            unit = float(it["unit_cost"]) if it.get("unit_cost") is not None else None
             ln.update(item_name=it.get("description", ln["item_number"]), uom=it.get("uom", ""), unit_cost=unit,
+                      unit_cost_missing=unit is None,
                       qty_issued=issued, qty_wasted=wasted, qty_returned=returned, qty_consumed=consumed,
-                      cost=round(consumed * unit, 2), wastage_cost=round(wasted * unit, 2))
+                      cost=round(consumed * (unit or 0), 2), wastage_cost=round(wasted * (unit or 0), 2))
             uoms.add(ln["uom"])
             tc += consumed
             cost += ln["cost"]
@@ -125,31 +212,40 @@ def _budget_status(pct: float, warn: float) -> str:
     return "exceeded" if pct > 100 else "warning" if pct >= warn else "ok"
 
 
-async def _active_txs(tx: dict, extra=()) -> list[dict]:
-    q = [tables.transactions.c.type == tx["type"], tables.transactions.c.project_number == tx["project_number"],
-         tables.transactions.c.task_number == tx["task_number"], tables.transactions.c.status.not_in(["draft", "rejected"]),
-         tables.transactions.c.id.is_distinct_from(tx.get("id")), *extra]
-    return await db.all(select(tables.transactions).where(*q).limit(10000))
+def _merge_material_usage(usage, preceding_entries, *, start=None, end=None):
+    for entry in preceding_entries:
+        if (start and entry["date"] < start) or (end and entry["date"] > end):
+            continue
+        for line in entry["lines"]:
+            item = line["item_number"]
+            usage[item] = usage.get(item, 0) + line["qty_consumed"]
+    return usage
 
 
-async def _budget_check(tx: dict, s: dict) -> dict:
+async def _budget_check(tx: dict, s: dict, preceding_entries=()) -> dict:
     t, warn = tx["type"], s.get("budget_warning_pct", 90)
     checks = []
-    prior_docs = await _active_txs(tx)
+    budgets = await db.all(select(tables.budgets).where(tables.budgets.c.project_number == tx['project_number'],
+        tables.budgets.c.task_number == tx['task_number'], tables.budgets.c.resource_type == t))
     if t in ("labor", "equipment"):
-        b = await db.one(select(tables.budgets).where(tables.budgets.c['project_number'] == tx['project_number'], tables.budgets.c['task_number'] == tx['task_number'], tables.budgets.c['resource_type'] == t))
-        prior = sum(d["totals"]["qty"] for d in prior_docs if d.get("totals"))
+        b = next(iter(budgets), None)
         if b:
+            prior = await db.scalar(select(func.coalesce(func.sum(number(tables.transactions.c.totals["qty"])), 0.0))
+                                    .where(*active_conditions(tx)))
+            prior += sum(entry["totals"]["qty"] for entry in preceding_entries)
             after = prior + tx["totals"]["qty"]
             pct = after / b["qty"] * 100 if b["qty"] else 0
             checks.append({"label": f"{t.title()} hours", "budget": b["qty"], "prior": round(prior, 2), "this": tx["totals"]["qty"],
                            "after": round(after, 2), "pct": round(pct, 1), "uom": "hrs", "status": _budget_status(pct, warn)})
     else:
+        by_item = {b["item_number"]: b for b in budgets}
+        prior_usage = await material_usage(tx, database=db) if budgets else {}
+        _merge_material_usage(prior_usage, preceding_entries)
         for item in {ln["item_number"] for ln in tx["lines"]}:
-            b = await db.one(select(tables.budgets).where(tables.budgets.c['project_number'] == tx['project_number'], tables.budgets.c['task_number'] == tx['task_number'], tables.budgets.c['resource_type'] == 'material', tables.budgets.c['item_number'] == item))
+            b = by_item.get(item)
             if not b:
                 continue
-            prior = sum(ln.get("qty_consumed", 0) for d in prior_docs for ln in d["lines"] if ln["item_number"] == item)
+            prior = prior_usage.get(item, 0)
             this = sum(ln["qty_consumed"] for ln in tx["lines"] if ln["item_number"] == item)
             after = prior + this
             pct = after / b["qty"] * 100 if b["qty"] else 0
@@ -161,7 +257,7 @@ async def _budget_check(tx: dict, s: dict) -> dict:
             "blocked": status == "exceeded" and s["budget_behavior"] == "stop"}
 
 
-async def _tolerance_check(tx: dict, s: dict) -> dict:
+async def _tolerance_check(tx: dict, s: dict, preceding_entries=()) -> dict:
     t = tx["type"]
     tol = s["tolerance_pct"].get(t, 10)
     breach = False
@@ -179,15 +275,17 @@ async def _tolerance_check(tx: dict, s: dict) -> dict:
                 breach = breach or ln["tolerance_status"] == "breach"
     else:
         plan = await db.one(select(tables.plans).where(tables.plans.c['kind'] == 'material', tables.plans.c['status'] == 'published', tables.plans.c['project_number'] == tx['project_number'], tables.plans.c['task_number'] == tx['task_number'], tables.plans.c['start_date'] <= tx['date'], tables.plans.c['end_date'] >= tx['date']))
-        prior_docs = await _active_txs(tx, [tables.transactions.c.date >= plan["start_date"],
-                                          tables.transactions.c.date <= plan["end_date"]]) if plan else []
+        prior_usage = await material_usage(tx, [tables.transactions.c.date >= plan["start_date"],
+                                              tables.transactions.c.date <= plan["end_date"]], database=db) if plan else {}
+        if plan:
+            _merge_material_usage(prior_usage, preceding_entries, start=plan["start_date"], end=plan["end_date"])
         planned = {ln["item_number"]: ln["planned_qty"] for ln in (plan or {}).get("lines", []) if ln.get("planned_qty")}
         for ln in tx["lines"]:
             p = planned.get(ln["item_number"])
             if p is None:
                 ln.update(planned_qty=None, vs_plan_pct=None, tolerance_status="unplanned")
                 continue
-            prior = sum(x.get("qty_consumed", 0) for d in prior_docs for x in d["lines"] if x["item_number"] == ln["item_number"])
+            prior = prior_usage.get(ln["item_number"], 0)
             used = prior + ln["qty_consumed"]
             dev = (used - p) / p * 100 if p else 100.0
             ln.update(planned_qty=p, period_used=round(used, 2), vs_plan_pct=round(dev, 1),
@@ -199,20 +297,53 @@ async def _tolerance_check(tx: dict, s: dict) -> dict:
             "blocked": breach and s["tolerance_behavior"] == "stop"}
 
 
-async def validate(tx: dict) -> dict:
-    s = await get_settings()
-    await price(tx)
+def missing_rate_errors(tx: dict, rate_source: str | None) -> list[str]:
+    if tx["type"] == "material":
+        return [f"{line['item_number']}: verify the unit cost for {tx['date']} before charging this item."
+                for line in tx["lines"] if (line.get("qty_consumed") or 0) > 0 and (
+                    line.get("unit_cost") is None or line.get("unit_cost_missing") is True
+                    or (line["unit_cost"] == 0 and line.get("unit_cost_missing") is not False))]
+    if rate_source != "app" or tx["type"] not in ("labor", "equipment"):
+        return []
+    return [f"{line['resource_number']} {line['hour_type']}: ask your rate administrator to set a Rate Card for {tx['date']}."
+            for line in tx["lines"] if line.get("present", True) and (line.get("hours") or 0) > 0 and line.get("rate_missing") is True]
+
+
+def verified_zero_rate(tx: dict, reference: str) -> bool:
+    prefix = f"CB-{tx['ref']}-"
+    number = reference.removeprefix(prefix) if reference.startswith(prefix) else ""
+    if not number.isascii() or not number.isdecimal() or len(number) > len(str(len(tx["lines"]))):
+        return False
+    index = int(number) - 1
+    if not 0 <= index < len(tx["lines"]):
+        return False
+    line = tx["lines"][index]
+    if tx["type"] == "material":
+        unit = line.get("unit_cost")
+        return line.get("cost") == 0 and unit is not None and (unit > 0 or line.get("unit_cost_missing") is False)
+    return line.get("cost") == 0 and (
+        line.get("rate_missing") is False or bool(line.get("rate_card_id")))
+
+
+async def validate(tx: dict, item_costs=None, *, preceding_entries=(), settings=None) -> dict:
+    s = settings if settings is not None else await get_settings()
+    await price(tx, item_costs=item_costs)
     unmodified = await _apply_plan(tx)
     t = tx["type"]
-    budget = await _budget_check(tx, s)
-    tolerance = await _tolerance_check(tx, s)
-    errors, reasons = [], []
-    if t == "equipment":
-        rr = {h["code"] for h in await db.all(select(tables.hour_types).where(tables.hour_types.c['resource_type'] == 'equipment', tables.hour_types.c['requires_reason'].is_(True)).limit(50))}
+    budget = await _budget_check(tx, s, preceding_entries)
+    tolerance = await _tolerance_check(tx, s, preceding_entries)
+    rate_source = s["rate_source"].get(t)
+    errors = missing_rate_errors(tx, rate_source)
+    reasons = []
+    if t in ("labor", "equipment"):
+        hours = tables.hour_types
+        hour_types = {row["code"]: row for row in await db.all(select(hours).where(hours.c.resource_type == t,
+            hours.c.code.in_({line["hour_type"] for line in tx["lines"]})))}
         for ln in tx["lines"]:
-            if ln["hour_type"] in rr and ln["hours"] > 0 and not ln.get("reason_code"):
+            hour = hour_types.get(ln["hour_type"], {})
+            if t == "equipment" and hour.get("requires_reason") and ln["hours"] > 0 and not ln.get("reason_code"):
                 errors.append(f"{ln['resource_number']} {ln['hour_type']}: reason code is required")
-            if ln["hour_type"] in s["special_hour_types"] and ln["hours"] > 0:
+            if ln["hours"] > 0 and (hour.get("special_approval") or t == "equipment" and ln["hour_type"] in s["special_hour_types"]):
                 reasons.append(f"{ln['resource_number']} {ln['hour_type']} {ln['hours']}h ({ln.get('reason_code') or 'no reason'})")
     if t == "material":
         for ln in tx["lines"]:
@@ -230,10 +361,26 @@ async def validate(tx: dict) -> dict:
         for ln in tx["lines"]:
             per[ln["resource_number"]] = per.get(ln["resource_number"], 0) + ln["hours"]
         errors += [f"{r}: {h}h in one day exceeds 24h" for r, h in per.items() if h > 24]
-    if t == "labor":
-        brs = {b["bonus_type"]: b for b in await db.all(select(tables.bonus_rates).limit(100))}
+    if t == "labor" and tx.get("bonuses"):
+        bonus = tables.bonus_rates
+        wanted = {b["bonus_type"] for b in tx["bonuses"]}
+        brs = {}
+        for rate in await db.all(select(bonus).where(bonus.c.bonus_type.in_(wanted), bonus.c.effective_from <= tx["date"],
+                or_(bonus.c.effective_to.is_(None), bonus.c.effective_to >= tx["date"])).with_for_update(read=True)):
+            try:
+                period = [value for key in ("effective_from", "effective_to") if (value := rate[key])]
+                if any(date.fromisoformat(value).isoformat() != value for value in period):
+                    continue
+            except ValueError:
+                continue
+            brs.setdefault(rate["bonus_type"], []).append(rate)
         for b in tx.get("bonuses", []):
-            br = brs.get(b["bonus_type"])
+            rates = brs.get(b["bonus_type"], [])
+            if len(rates) > 1:
+                reasons.append(f"{b['resource_number']} {b['bonus_type']} has overlapping bonus rates. Confirm the applicable rate during approval.")
+                continue
+            br = rates[0] if rates else None
+            b["bonus_rate_id"] = br["id"] if br else None
             hrs = sum(ln["hours"] for ln in tx["lines"] if ln["resource_number"] == b["resource_number"])
             cap = (br["amount"] * hrs if br["basis"] == "per_hour" else br["amount"]) if br else 0
             if b["amount"] > cap + 0.005:
@@ -243,6 +390,8 @@ async def validate(tx: dict) -> dict:
     v = {"budget": budget, "tolerance": tolerance, "special": {"required": bool(reasons), "reasons": reasons},
          "errors": errors, "unmodified_from_plan": unmodified,
          "blocked": bool(errors) or budget["blocked"] or tolerance["blocked"]}
+    if rate_source is not None:
+        v["rate_source"] = rate_source
     tx["validation"] = v
     return v
 
@@ -267,46 +416,112 @@ def next_status(tx: dict) -> str:
 
 
 async def build_cost_transactions(tx: dict, s: dict) -> list[dict]:
+    """Build outbound cost lines using the selected project and configured BU.
+
+    Project identity and expenditure dates are passed through unchanged. Optional
+    business-unit overrides are resolved from erp_bu_config; the employee's home
+    expenditure organization is intentionally omitted unless a Cost Controller has
+    explicitly configured an override for that BU.
+    """
     o = s["oracle"]
-    t = tx["type"]
-    hts = {(h["resource_type"], h["code"]): h for h in await db.all(select(tables.hour_types).limit(100))}
-    eq = {e["number"]: e for e in await db.all(select(tables.equipment).limit(10000))}
+    resource_type = tx["type"]
+    hours = tables.hour_types
+    hts = {} if resource_type == "material" else {(h["resource_type"], h["code"]): h for h in await db.all(
+        select(hours).where(hours.c.resource_type == resource_type, hours.c.code.in_({ln["hour_type"] for ln in tx["lines"]})))}
+    mode = tx.get("validation", {}).get("rate_source", s["rate_source"].get(resource_type))
+    eq = {} if resource_type != "equipment" else {row["number"]: row for row in await db.all(
+        select(tables.equipment).where(tables.equipment.c.number.in_({line["resource_number"] for line in tx["lines"]})))}
+    project = await db.one(select(tables.projects).where(tables.projects.c["number"] == tx["project_number"]))
+    business_unit = (project or {}).get("client") or ""
+    bu_config = await db.one(select(tables.erp_bu_config).where(tables.erp_bu_config.c.business_unit_name == business_unit)) if business_unit else None
+    transaction_source = (bu_config or {}).get("transaction_source") or o["transaction_source"]
+    document = ((bu_config or {}).get("labor_document") if resource_type == "labor" else None) or o["document"][resource_type]
+    document_entry = ((bu_config or {}).get("labor_document_entry") if resource_type == "labor" else None) or o["document_entry"][resource_type]
+    # Nonlabor route/resource mappings are resolved explicitly at the Oracle boundary.
+    document, document_entry = resolve_document(resource_type, transaction_source, document, document_entry)
+    currency = (bu_config or {}).get("currency") or s.get("currency", "USD")
+    expenditure_org = (bu_config or {}).get("default_expenditure_org")
+
+    def base_payload(reference: str) -> dict:
+        exp_date = tx["date"]
+        base = {
+            "TransactionSource": transaction_source,
+            "Document": document,
+            "DocumentEntry": document_entry,
+            "ProjectNumber": tx["project_number"],
+            "TaskNumber": tx["task_number"],
+            "ExpenditureItemDate": exp_date,
+            "TransactionCurrency": currency,
+            "OriginalTransactionReference": reference,
+        }
+        if business_unit:
+            base["BusinessUnit"] = business_unit
+        if expenditure_org:
+            base["ExpenditureOrganization"] = expenditure_org
+        return base
+
     out = []
-    for i, ln in enumerate(tx["lines"]):
-        ref = f"CB-{tx['ref']}-{i + 1}"
-        base = {"TransactionSource": o["transaction_source"], "Document": o["document"][t], "DocumentEntry": o["document_entry"][t],
-                "ProjectNumber": tx["project_number"], "TaskNumber": tx["task_number"], "ExpenditureItemDate": tx["date"],
-                "TransactionCurrency": s.get("currency", "USD"), "OriginalTransactionReference": ref}
-        if t in ("labor", "equipment"):
-            if ln["hours"] <= 0:
+    for i, line in enumerate(tx["lines"]):
+        reference = f"CB-{tx['ref']}-{i + 1}"
+        base = base_payload(reference)
+        payload = None
+        if resource_type in ("labor", "equipment"):
+            if line["hours"] <= 0:
                 continue
-            ht = hts.get((t, ln["hour_type"]), {})
-            p = {**base, "ExpenditureType": ht.get("expenditure_type", ln["hour_type"]), "Quantity": ln["hours"],
-                 "UnitOfMeasure": o["labor_uom"] if t == "labor" else o["equipment_uom"]}
-            if t == "labor":
-                p["PersonNumber"] = ln["resource_number"]
+            hour_type = hts.get((resource_type, line["hour_type"]), {})
+            exp_type = resolve_expenditure_type(resource_type, hour_type.get("expenditure_type") or line["hour_type"])
+            payload = {
+                **base,
+                "ExpenditureType": exp_type,
+                "Quantity": line["hours"],
+                "UnitOfMeasure": o["labor_uom"] if resource_type == "labor" else o["equipment_uom"],
+            }
+            if hour_type.get("custom"):
+                payload["CostBridgeHourExpenditureType"] = hour_type["expenditure_type"]
+                payload["ExpenditureType"] = hour_type["expenditure_type"]
+            if resource_type == "labor":
+                payload["PersonNumber"] = line["resource_number"]
             else:
-                p["NonlaborResource"] = ln["resource_number"]
-                p["NonlaborResourceOrganization"] = eq.get(ln["resource_number"], {}).get("organization", "")
-            if s["rate_source"].get(t) == "app":
-                p["RawCostInTransactionCurrency"] = ln["cost"]
-        else:
-            if ln["qty_consumed"] <= 0:
-                continue
-            p = {**base, "ExpenditureType": "Material", "InventoryItemNumber": ln["item_number"], "Quantity": ln["qty_consumed"],
-                 "UnitOfMeasure": ln["uom"], "RawCostInTransactionCurrency": ln["cost"]}
-        out.append({"ref": ref, "kind": "project_cost", "payload": p, "amount": ln["cost"]})
-        if t == "material" and (ln["qty_returned"] > 0 or ln["qty_wasted"] > 0):
-            out.append({"ref": f"{ref}-RTS", "kind": "return_to_store", "amount": round(ln["qty_returned"] * ln["unit_cost"], 2),
-                        "payload": {"ItemNumber": ln["item_number"], "ReturnedQuantity": ln["qty_returned"], "WastedQuantity": ln["qty_wasted"],
-                                    "UnitOfMeasure": ln["uom"], "ProjectNumber": tx["project_number"], "TaskNumber": tx["task_number"],
-                                    "TransactionDate": tx["date"], "ReasonCode": ln.get("reason_code", "")}})
-    for j, b in enumerate(tx.get("bonuses", [])):
-        if b["amount"] > 0:
-            ref = f"CB-{tx['ref']}-B{j + 1}"
-            out.append({"ref": ref, "kind": "project_cost", "amount": b["amount"], "payload": {
-                "TransactionSource": o["transaction_source"], "Document": o["document"][t], "DocumentEntry": o["document_entry"][t],
-                "ProjectNumber": tx["project_number"], "TaskNumber": tx["task_number"], "ExpenditureItemDate": tx["date"],
-                "ExpenditureType": f"Labor - Bonus ({b['bonus_type']})", "PersonNumber": b["resource_number"], "Quantity": 1,
-                "RawCostInTransactionCurrency": b["amount"], "TransactionCurrency": s.get("currency", "USD"), "OriginalTransactionReference": ref}})
+                payload["NonlaborResource"] = line["resource_number"]
+                payload["CostBridgeResourceNumber"] = line["resource_number"]
+                payload["NonlaborResourceOrganization"] = eq.get(line["resource_number"], {}).get("organization")
+            if mode == "app":
+                payload["RawCostInTransactionCurrency"] = line["cost"]
+        elif line["qty_consumed"] > 0:
+            payload = {
+                **base,
+                "ExpenditureType": resolve_expenditure_type("material", None),
+                "InventoryItemNumber": line["item_number"],
+                "CostBridgeResourceNumber": line["item_number"],
+                "Quantity": line["qty_consumed"],
+                "UnitOfMeasure": line["uom"],
+                "RawCostInTransactionCurrency": line["cost"],
+            }
+        if payload is not None:
+            out.append({"ref": reference, "kind": "project_cost", "payload": payload, "amount": line["cost"]})
+        if resource_type == "material" and (line["qty_returned"] > 0 or line["qty_wasted"] > 0):
+            out.append({
+                "ref": f"{reference}-RTS", "kind": "return_to_store",
+                "amount": round(line["qty_returned"] * (line["unit_cost"] or 0), 2),
+                "payload": {
+                    "ItemNumber": line["item_number"], "ReturnedQuantity": line["qty_returned"],
+                    "WastedQuantity": line["qty_wasted"], "UnitOfMeasure": line["uom"],
+                    "ProjectNumber": tx["project_number"], "TaskNumber": tx["task_number"],
+                    "TransactionDate": tx["date"], "ReasonCode": line.get("reason_code", ""),
+                },
+            })
+
+    if resource_type == "labor":
+        for j, bonus in enumerate(tx.get("bonuses", [])):
+            if bonus["amount"] > 0:
+                reference = f"CB-{tx['ref']}-B{j + 1}"
+                payload = {
+                    **base_payload(reference),
+                    "ExpenditureType": f"Labor - Bonus ({bonus['bonus_type']})",
+                    "PersonNumber": bonus["resource_number"],
+                    "Quantity": 1,
+                    "UnitOfMeasure": o["labor_uom"],
+                    "RawCostInTransactionCurrency": bonus["amount"],
+                }
+                out.append({"ref": reference, "kind": "project_cost", "amount": bonus["amount"], "payload": payload})
     return out

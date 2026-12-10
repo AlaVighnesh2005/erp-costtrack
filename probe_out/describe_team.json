@@ -1,0 +1,333 @@
+{
+  "Resources" : {
+    "ProjectTeamMembers" : {
+      "discrColumnType" : true,
+      "attributes" : [ {
+        "name" : "FinishDate",
+        "type" : "date",
+        "updatable" : true,
+        "mandatory" : false,
+        "queryable" : true,
+        "allowChanges" : "always",
+        "hasDefaultValueExpression" : true,
+        "title" : "Team Member End Date",
+        "annotations" : {
+          "description" : "Date on which the assignment of the project team member to the project is scheduled to end."
+        }
+      }, {
+        "name" : "PersonEmail",
+        "type" : "string",
+        "updatable" : true,
+        "mandatory" : false,
+        "queryable" : true,
+        "allowChanges" : "inCreate",
+        "precision" : 240,
+        "title" : "Team Member Email",
+        "maxLength" : "240",
+        "annotations" : {
+          "description" : "Email of the person assigned as a team member to the project."
+        }
+      }, {
+        "name" : "PersonName",
+        "type" : "string",
+        "updatable" : true,
+        "mandatory" : false,
+        "queryable" : true,
+        "allowChanges" : "inCreate",
+        "precision" : 240,
+        "title" : "Team Member Name",
+        "maxLength" : "240",
+        "annotations" : {
+          "description" : "Name of the person assigned as a team member to the project."
+        }
+      }, {
+        "name" : "ProjectId",
+        "type" : "integer",
+        "updatable" : true,
+        "mandatory" : false,
+        "queryable" : true,
+        "allowChanges" : "inCreate",
+        "precision" : 18,
+        "title" : "Project ID",
+        "annotations" : {
+          "description" : "Unique identifier of the project."
+        }
+      }, {
+        "name" : "ProjectRole",
+        "type" : "string",
+        "updatable" : true,
+        "mandatory" : false,
+        "queryable" : true,
+        "allowChanges" : "inCreate",
+        "precision" : 240,
+        "title" : "Project Role",
+        "maxLength" : "240",
+        "annotations" : {
+          "description" : "A classification of the relationship that an employee has to a project. You use project roles to define an employee's level of access to project information. Examples are Project Manager, Project Accountant and Technical Lead."
+        }
+      }, {
+        "name" : "StartDate",
+        "type" : "date",
+        "updatable" : true,
+        "mandatory" : false,
+        "queryable" : true,
+        "allowChanges" : "always",
+        "hasDefaultValueExpression" : true,
+        "title" : "Team Member Start Date",
+        "annotations" : {
+          "description" : "Date from which the assignment of the team member to the project is scheduled to begin."
+        }
+      }, {
+        "name" : "TeamMemberId",
+        "type" : "integer",
+        "updatable" : false,
+        "mandatory" : false,
+        "queryable" : true,
+        "allowChanges" : "never",
+        "precision" : 18,
+        "title" : "Team Member ID",
+        "annotations" : {
+          "description" : "Unique identifier of the team member assigned to the project."
+        }
+      }, {
+        "name" : "PersonId",
+        "type" : "integer",
+        "updatable" : true,
+        "mandatory" : false,
+        "queryable" : true,
+        "allowChanges" : "inCreate",
+        "precision" : 18,
+        "title" : "Person ID",
+        "annotations" : {
+          "description" : "Unique identifier of the person assigned as a team member to the project."
+        }
+      }, {
+        "name" : "TrackTimeFlag",
+        "type" : "boolean",
+        "updatable" : true,
+        "mandatory" : false,
+        "queryable" : true,
+        "allowChanges" : "always",
+        "precision" : 255,
+        "hasDefaultValueExpression" : true,
+        "title" : "Track Time",
+        "maxLength" : "255",
+        "annotations" : {
+          "description" : "Indicates whether time cards are expected from internal team members. Valid values are true and false. The default value is false. Information about missing time cards is displayed on the project manager dashboard."
+        }
+      }, {
+        "name" : "ResourcePlanningCostRate",
+        "type" : "number",
+        "updatable" : true,
+        "mandatory" : false,
+        "queryable" : true,
+        "allowChanges" : "always",
+        "hasDefaultValueExpression" : true,
+        "title" : "Resource Planning Cost Rate",
+        "annotations" : {
+          "description" : "Cost Rate of the resource assignment for the planning purpose. If no value is specified, Cost Rate of the resource defined in Project Enterprise Resource is used if it is available in the project currency."
+        }
+      }, {
+        "name" : "ResourceAllocationPercentage",
+        "type" : "number",
+        "updatable" : true,
+        "mandatory" : false,
+        "queryable" : true,
+        "allowChanges" : "always",
+        "hasDefaultValueExpression" : true,
+        "title" : "Resource Allocation Percentage",
+        "annotations" : {
+          "description" : "Percentage of time for which a resource is assigned to the project. The default value is 100."
+        }
+      }, {
+        "name" : "ResourceAssignmentEffortInHours",
+        "type" : "number",
+        "updatable" : true,
+        "mandatory" : false,
+        "queryable" : true,
+        "allowChanges" : "always",
+        "hasDefaultValueExpression" : true,
+        "title" : "Resource Assignment Effort in Hours",
+        "annotations" : {
+          "description" : "Number of hours for which a resource is assigned to the project."
+        }
+      }, {
+        "name" : "ResourcePlanningBillRate",
+        "type" : "number",
+        "updatable" : true,
+        "mandatory" : false,
+        "queryable" : true,
+        "allowChanges" : "always",
+        "hasDefaultValueExpression" : true,
+        "title" : "Resource Planning Bill Rate",
+        "annotations" : {
+          "description" : "Bill Rate of the resource assignment for the planning purpose. If no value is specified, Bill Rate of the resource defined in Project Enterprise Resource is used if it is available in the project currency."
+        }
+      }, {
+        "name" : "AssignmentType",
+        "type" : "string",
+        "updatable" : true,
+        "mandatory" : false,
+        "queryable" : true,
+        "allowChanges" : "always",
+        "hasDefaultValueExpression" : true,
+        "title" : "Assignment Type",
+        "annotations" : {
+          "description" : "Indicates if a request is for a billable or a nonbillable assignment. Examples are BILLABLE, NON-BILLABLE, or leave blank."
+        }
+      }, {
+        "name" : "BillablePercentReason",
+        "type" : "string",
+        "updatable" : true,
+        "mandatory" : false,
+        "queryable" : true,
+        "allowChanges" : "always",
+        "hasDefaultValueExpression" : true,
+        "title" : "Billable Percent Reason",
+        "annotations" : {
+          "description" : "Indicates the reason that the billable percentage of the project resource assignment is less than 100%. For a non-billable assignment, the value is ignored."
+        }
+      }, {
+        "name" : "AssignmentTypeCode",
+        "type" : "string",
+        "updatable" : true,
+        "mandatory" : false,
+        "queryable" : true,
+        "allowChanges" : "always",
+        "hasDefaultValueExpression" : true,
+        "title" : "Assignment Type Code",
+        "annotations" : {
+          "description" : "Indicates if a request is for a billable or a nonbillable assignment. Examples are BILLABLE, NON-BILLABLE, or leave blank."
+        }
+      }, {
+        "name" : "BillablePercentReasonCode",
+        "type" : "string",
+        "updatable" : true,
+        "mandatory" : false,
+        "queryable" : true,
+        "allowChanges" : "always",
+        "hasDefaultValueExpression" : true,
+        "title" : "Billable Percent Reason Code",
+        "annotations" : {
+          "description" : "Indicates if a request is for a billable or a nonbillable assignment. Examples are BILLABLE, NON-BILLABLE, or leave blank."
+        }
+      }, {
+        "name" : "BillablePercent",
+        "type" : "string",
+        "updatable" : true,
+        "mandatory" : false,
+        "queryable" : true,
+        "allowChanges" : "always",
+        "hasDefaultValueExpression" : true,
+        "title" : "Billable Percent",
+        "annotations" : {
+          "description" : "Indicates if a request is for a billable or a nonbillable assignment. Examples are BILLABLE, NON-BILLABLE, or leave blank."
+        }
+      } ],
+      "collection" : {
+        "rangeSize" : 25,
+        "finders" : [ {
+          "name" : "PrimaryKey",
+          "attributes" : [ {
+            "name" : "TeamMemberId",
+            "type" : "integer",
+            "updatable" : true,
+            "mandatory" : false,
+            "queryable" : true,
+            "allowChanges" : "never",
+            "precision" : 18,
+            "title" : "Team Member ID"
+          } ]
+        }, {
+          "name" : "findByProjectRole",
+          "title" : "findByProjectRoleCriteria",
+          "attributes" : [ {
+            "name" : "ActiveDate",
+            "type" : "string",
+            "updatable" : true,
+            "required" : "Optional",
+            "queryable" : false,
+            "allowChanges" : "always"
+          }, {
+            "name" : "ProjectRole",
+            "type" : "string",
+            "updatable" : true,
+            "required" : "Optional",
+            "queryable" : false,
+            "allowChanges" : "always"
+          } ]
+        } ],
+        "links" : [ {
+          "rel" : "self",
+          "href" : "https://fa-eubg-test-saasfademo1.ds-fa.oraclepdemos.com:443/fscmRestApi/resources/11.13.18.05/projects/300000313349258/child/ProjectTeamMembers",
+          "name" : "self",
+          "kind" : "collection"
+        } ],
+        "actions" : [ {
+          "name" : "get",
+          "method" : "GET",
+          "responseType" : [ "application/vnd.oracle.adf.resourcecollection+json", "application/json" ]
+        }, {
+          "name" : "create",
+          "method" : "POST",
+          "requestType" : [ "application/vnd.oracle.adf.resourceitem+json", "application/json" ],
+          "responseType" : [ "application/vnd.oracle.adf.resourceitem+json", "application/json" ]
+        }, {
+          "name" : "upsert",
+          "method" : "POST",
+          "header" : "Upsert-Mode=true",
+          "requestType" : [ "application/vnd.oracle.adf.resourceitem+json", "application/json" ],
+          "responseType" : [ "application/vnd.oracle.adf.resourceitem+json", "application/json" ]
+        } ]
+      },
+      "item" : {
+        "links" : [ {
+          "rel" : "self",
+          "href" : "https://fa-eubg-test-saasfademo1.ds-fa.oraclepdemos.com:443/fscmRestApi/resources/11.13.18.05/projects/300000313349258/child/ProjectTeamMembers/{id}",
+          "name" : "self",
+          "kind" : "item"
+        }, {
+          "rel" : "parent",
+          "href" : "https://fa-eubg-test-saasfademo1.ds-fa.oraclepdemos.com:443/fscmRestApi/resources/11.13.18.05/projects/300000313349258",
+          "name" : "parent",
+          "kind" : "item"
+        }, {
+          "rel" : "canonical",
+          "href" : "https://fa-eubg-test-saasfademo1.ds-fa.oraclepdemos.com:443/fscmRestApi/resources/11.13.18.05/projects/300000313349258/child/ProjectTeamMembers/{id}",
+          "name" : "canonical",
+          "kind" : "item"
+        } ],
+        "actions" : [ {
+          "name" : "get",
+          "method" : "GET",
+          "responseType" : [ "application/vnd.oracle.adf.resourceitem+json", "application/json" ]
+        }, {
+          "name" : "update",
+          "method" : "PATCH",
+          "requestType" : [ "application/vnd.oracle.adf.resourceitem+json", "application/json" ],
+          "responseType" : [ "application/vnd.oracle.adf.resourceitem+json", "application/json" ]
+        }, {
+          "name" : "delete",
+          "method" : "DELETE"
+        } ]
+      },
+      "annotations" : {
+        "description" : "An object that includes attributes used to store values while creating or updating team members on a project. A project team member is a person who is assigned a role on a project.",
+        "categories" : {
+          "lba" : [ "PrjTop-Projects : PjfProjects-Foundation : PjfProjectDefinition-Project Definition" ]
+        }
+      },
+      "links" : [ {
+        "rel" : "self",
+        "href" : "https://fa-eubg-test-saasfademo1.ds-fa.oraclepdemos.com:443/fscmRestApi/resources/11.13.18.05/projects/300000313349258/child/ProjectTeamMembers/describe",
+        "name" : "self",
+        "kind" : "describe"
+      }, {
+        "rel" : "canonical",
+        "href" : "https://fa-eubg-test-saasfademo1.ds-fa.oraclepdemos.com:443/fscmRestApi/resources/11.13.18.05/projects/300000313349258/child/ProjectTeamMembers/describe",
+        "name" : "canonical",
+        "kind" : "describe"
+      } ]
+    }
+  }
+}

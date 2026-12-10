@@ -77,6 +77,38 @@ class TestPlanning:
         assert r.status_code == 200 and r.json()["status"] == "published"
         assert any(p["id"] == pid for p in c["admin"].get("/plans", params={"kind": "material"}).json())
 
+    def test_store_manager_can_change_material_drafts_only(self, c, crew_b):
+        admin, store = c["admin"], c["store_manager"]
+        crew = {"kind": "crew", "project_number": "PRJ-1042", "task_number": "Struct-WBS-2",
+                "crew_id": crew_b, "shift": "Night Shift (22:00-06:00)", "period_type": "weekly",
+                "start_date": "2027-10-01", "end_date": "2027-10-01",
+                "lines": [{"resource_type": "labor", "resource_number": "E-10027", "hours": {"REG": 8}}]}
+        material = {"kind": "material", "project_number": "PRJ-1042", "task_number": "Struct-WBS-2",
+                    "period_type": "monthly", "start_date": "2027-10-01", "end_date": "2027-10-31",
+                    "lines": [{"item_number": "PIPE-CS-6IN", "planned_qty": 4}]}
+        created = admin.post("/plans", crew)
+        assert created.status_code == 200, created.text
+        draft_id = created.json()["id"]
+        path = f"/plans/{draft_id}"
+        before = next(row for row in admin.get("/plans").json() if row["id"] == draft_id)
+        assert store.put(path, crew).status_code == 403
+        assert store.put(path, material).status_code == 403
+        assert store.post(f"{path}/publish").status_code == 403
+        assert store.delete(path).status_code == 403
+        assert next(row for row in admin.get("/plans").json() if row["id"] == draft_id) == before
+        assert admin.delete(path).status_code == 200
+
+        material_draft = store.post("/plans", material)
+        assert material_draft.status_code == 200, material_draft.text
+        path = f"/plans/{material_draft.json()['id']}"
+        changed = {**material, "lines": [{"item_number": "PIPE-CS-6IN", "planned_qty": 5}]}
+        response = store.put(path, changed)
+        assert response.status_code == 200 and response.json()["lines"][0]["planned_qty"] == 5
+        assert store.post(f"{path}/publish").status_code == 200
+        extra_draft = store.post("/plans", material)
+        assert extra_draft.status_code == 200, extra_draft.text
+        assert store.delete(f"/plans/{extra_draft.json()['id']}").status_code == 200
+
 
 # ---------- Labor ----------
 class TestLabor:
@@ -219,21 +251,31 @@ class TestSetup:
 
     def test_stoppers_and_full_auto(self, c, settings_restore, crew_b):
         s = settings_restore
+        # This class can run on a different xdist worker from TestPlanning.
+        # Give the scenario its own plan instead of relying on another test.
+        work_date = "2034-03-10"
+        created = c["foreman"].post("/plans", {
+            "kind": "crew", "project_number": "PRJ-1042", "task_number": "Struct-WBS-2", "crew_id": crew_b,
+            "start_date": work_date, "end_date": work_date,
+            "lines": [{"resource_type": "labor", "resource_number": "E-10027", "hours": {"REG": 8, "OT": 2}}],
+        })
+        assert created.status_code == 200, created.text
+        assert c["foreman"].post(f"/plans/{created.json()['id']}/publish").status_code == 200
         over = [{"resource_number": "E-10027", "hour_type": "REG", "hours": 2}]
         self._put(c, s, budget_behavior="stop")
         r = c["foreman"].post("/transactions", tx("labor", "PRJ-1042", "MEP-WBS-7", over, "submit"))  # MEP labor already >100%
         assert r.status_code == 422 and "Budget" in r.json()["detail"]
         self._put(c, s, tolerance_behavior="stop")
         loaded = c["foreman"].get("/plans/autofill", params={"type": "labor", "project_number": "PRJ-1042", "task_number": "Struct-WBS-2",
-                                                           "crew_id": crew_b, "date": FUT}).json()
+                                                           "crew_id": crew_b, "date": work_date}).json()
         af = loaded["lines"]
         af[0]["hours"] = 12
-        r = c["foreman"].post("/transactions", tx("labor", "PRJ-1042", "Struct-WBS-2", af, "submit", date=FUT, crew_id=crew_b, mode="plan",
+        r = c["foreman"].post("/transactions", tx("labor", "PRJ-1042", "Struct-WBS-2", af, "submit", date=work_date, crew_id=crew_b, mode="plan",
                                                plan_id=loaded["plan"]["id"]))
         assert r.status_code == 422 and "tolerance" in r.json()["detail"].lower()
         self._put(c, s, auto_approval="full")
         af[0]["hours"] = af[0]["planned_hours"]
-        r = c["foreman"].post("/transactions", tx("labor", "PRJ-1042", "Struct-WBS-2", af, "submit", date=FUT, crew_id=crew_b, mode="plan",
+        r = c["foreman"].post("/transactions", tx("labor", "PRJ-1042", "Struct-WBS-2", af, "submit", date=work_date, crew_id=crew_b, mode="plan",
                                                plan_id=loaded["plan"]["id"]))
         assert r.status_code == 200 and r.json()["status"] == "approved"
 
@@ -241,8 +283,11 @@ class TestSetup:
 # ---------- Rate cards / hour types ----------
 class TestRates:
     def test_edit_rate_and_hour_type(self, c, master):
-        rc = next(r for r in c["admin"].get("/rate-cards").json() if r["resource_type"] == "labor" and r["key"] == "Helper" and r["hour_type"] == "REG")
-        body = {k: rc[k] for k in ("resource_type", "key", "hour_type", "base_rate", "multiplier", "premium", "effective_from")}
+        body = {"resource_type": "labor", "key": "Unassigned QA grade", "hour_type": "REG",
+                "base_rate": 22, "multiplier": 1, "premium": 0, "effective_from": "2026-01-01"}
+        created = c["admin"].post("/rate-cards", body)
+        assert created.status_code == 200, created.text
+        rc = created.json()
         r = c["admin"].put(f"/rate-cards/{rc['id']}", body | {"base_rate": 23})
         assert r.json()["base_rate"] == 23
         assert c["foreman"].put(f"/rate-cards/{rc['id']}", body).status_code == 403

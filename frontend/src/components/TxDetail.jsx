@@ -1,8 +1,7 @@
 import { StatusBadge } from "@/components/common";
+import EntryActivity from "@/components/EntryActivity";
 import ValidationPanel from "@/components/ValidationPanel";
-import { ROLE_LABEL, num, usd } from "@/lib/api";
-
-const STEP = { submit: "Submitted", pending_step1: "Step 1 - Project Manager", pending_special: "Special approval", pending_step2: "Step 2 - Cost Controller", resubmit: "Resubmitted" };
+import { num, usd } from "@/lib/api";
 
 const Lines = ({ tx }) => (
   <div className="cb-card overflow-x-auto">
@@ -43,26 +42,12 @@ export default function TxDetail({ tx }) {
     <div className="space-y-5" data-testid="tx-detail">
       <div className="flex flex-wrap items-center gap-3">
         <span className="num text-sm">{tx.ref}</span><StatusBadge status={tx.status} />
-        <span className="text-sm text-muted-foreground">{tx.project_number} / {tx.task_number} · {tx.date} · by {tx.submitted_by}</span>
-        {tx.mode === "plan" && <span className="text-xs text-amber-400">From plan</span>}
+        <span className="text-sm text-muted-foreground">{tx.project_number} / {tx.task_number} · Work date {tx.date}</span>
+        {tx.mode === "plan" && <span className="text-xs text-warning">From plan</span>}
       </div>
       <Lines tx={tx} />
       <ValidationPanel tx={tx} />
-      <div>
-        <div className="cb-eyebrow mb-2">Approval chain</div>
-        <ol className="space-y-2 border-l border-white/10 pl-4">
-          {(tx.approvals || []).map((a, i) => (
-            <li key={i} className="text-sm">
-              <span className={a.decision === "rejected" ? "text-rose-300" : a.decision === "approved" || a.decision === "auto-approved" ? "text-emerald-300" : ""}>
-                {STEP[a.step] || a.step}: {a.decision}
-              </span>
-              <span className="text-muted-foreground"> - {a.by} ({ROLE_LABEL[a.role] || a.role}) · {new Date(a.at).toLocaleString()}</span>
-              {a.comment && <div className="text-xs text-muted-foreground">{a.comment}</div>}
-            </li>
-          ))}
-          {(!tx.approvals || tx.approvals.length === 0) && <li className="text-sm text-muted-foreground">No decisions yet.</li>}
-        </ol>
-      </div>
+      <EntryActivity entry={tx} />
     </div>
   );
 }

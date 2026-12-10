@@ -1,5 +1,5 @@
 // Field specs per master entity (BRD Addendum §4). [key, label, type, required, options]
-// types: text | code | date | number | bool | select (options) | lookup (lookup TYPE) | project | employee | store
+// types: text | code | date | number | bool | select (options) | lookup (lookup TYPE) | project | employee | store | business_unit
 export const ENTITIES = {
   projects: {
     label: "Projects", keyLabel: "Project #", cols: ["number", "name", "client", "project_type", "status"],
@@ -24,19 +24,21 @@ export const ENTITIES = {
       ["badge_id", "Badge / Swipe ID (LO)", "text"], ["email", "Email (LO)", "text"], ["mobile", "Mobile (LO)", "text"], ["status", "Status", "select", false, ["Active", "Inactive"]]],
   },
   equipment: {
-    label: "Equipment", keyLabel: "Asset ID", cols: ["number", "name", "cls", "ownership", "availability", "status"],
+    label: "Equipment", keyLabel: "Asset ID", cols: ["number", "name", "cls", "business_unit_name", "ownership", "availability", "status"],
     fields: [["number", "Asset ID", "code", true], ["name", "Description", "text", true], ["cls", "Equipment Class (drives rate)", "lookup", true, "EQUIPMENT_CLASS"],
       ["type", "Equipment Type", "text"], ["ownership", "Ownership", "select", false, ["Owned", "Rented", "Leased"]], ["vendor", "Vendor", "text"],
       ["make", "Make", "text"], ["model", "Model", "text"], ["serial_no", "Serial No", "text"], ["organization", "Nonlabor Resource Org", "text"],
       ["default_operator", "Default Operator (LO)", "employee"], ["meter_type", "Meter Type", "select", false, ["None", "Hours", "Km"]],
-      ["current_project", "Current Project (LO)", "project"], ["availability", "Availability", "select", false, ["Available", "In Use", "Under Maintenance", "Disposed"]],
+      ["business_unit_name", "Business Unit", "business_unit"], ["current_project", "Current Project (optional)", "project"],
+      ["availability", "Availability", "select", false, ["Available", "In Use", "Under Maintenance", "Disposed"]],
       ["status", "Status", "select", false, ["Active", "Inactive"]]],
   },
   items: {
-    label: "Items & Unit Cost", keyLabel: "Item code", cols: ["number", "description", "uom", "category", "unit_cost", "status"],
+    label: "Items & Unit Cost", keyLabel: "Item code", cols: ["number", "description", "uom", "category", "business_unit_name", "unit_cost", "status"],
     fields: [["number", "Item Code", "code", true], ["description", "Description", "text", true], ["uom", "Primary UOM", "lookup", true, "UOM"],
       ["category", "Item Category", "lookup", false, "ITEM_CATEGORY"], ["item_type", "Item Type", "select", false, ["Bulk", "Engineered", "Consumable"]],
-      ["unit_cost", "Unit Cost (USD per UOM)", "number"], ["cost_effective_from", "Cost Effective From", "date"], ["default_store", "Default Store (LO)", "store"],
+      ["business_unit_name", "Business Unit", "business_unit"], ["unit_cost", "Unit Cost (USD per UOM)", "number"],
+      ["cost_effective_from", "Cost Effective From", "date"], ["default_store", "Default Store (LO)", "store"],
       ["lot_controlled", "Lot / Serial Controlled", "select", false, ["N", "Y"]], ["status", "Status", "select", false, ["Active", "Inactive"]]],
   },
   stores: {

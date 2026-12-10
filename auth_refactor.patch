@@ -1,0 +1,843 @@
+--- a/backend/core.py
++++ b/backend/core.py
+@@ -1,16 +1,15 @@
+-from sqlalchemy import select, insert, update, or_
++from sqlalchemy import select, insert, update, delete, or_
+ from sqlalchemy.dialects.postgresql import insert as pg_insert
++import logging
+ import os
+ import uuid
+-from datetime import datetime, timezone
++from datetime import datetime, timedelta, timezone
+ from pathlib import Path
+ 
+ import requests
+ from dotenv import load_dotenv
+-from fastapi import Depends, HTTPException, Request
++from fastapi import Depends, HTTPException, Request, Response
+ from starlette.concurrency import run_in_threadpool
+-import base64
+-import json
+ 
+ load_dotenv(Path(__file__).parent / ".env")
+ load_dotenv(Path(__file__).parent / ".env.local", override=False)
+@@ -18,9 +17,11 @@
+ try:
+     from backend.clerk_auth import require_user
+     from backend.database import Database, t as tables
++    from backend import auth_tokens as at
+ except ModuleNotFoundError:
+     from clerk_auth import require_user
+     from database import Database, t as tables
++    import auth_tokens as at
+ 
+ db = Database(os.environ["DATABASE_URL"])
+ 
+@@ -67,98 +68,167 @@
+     return {"is_admin": is_admin, "email": email, "name": name}
+ 
+ 
+-async def current_member(request: Request) -> dict:
++log = logging.getLogger("costbridge.auth")
++
++
++# --------------------------------------------------------------------------------------------- sessions
++def _cookie_settings() -> dict:
++    """Secure by default. Local plain-http development: COOKIE_SECURE=0.
++    Frontend on a different *site* than the API: COOKIE_SAMESITE=none (requires Secure)."""
++    samesite = os.environ.get("COOKIE_SAMESITE", "lax").lower()
++    secure = os.environ.get("COOKIE_SECURE", "1") != "0"
++    if samesite == "none" and not secure:
++        raise RuntimeError("COOKIE_SAMESITE=none requires COOKIE_SECURE=1")
++    return {"httponly": True, "secure": secure, "samesite": samesite, "path": "/"}
++
++
++def set_session_cookie(response: Response, jwt_token: str) -> None:
++    response.set_cookie(at.COOKIE_NAME, jwt_token, max_age=at.ACCESS_TTL, **_cookie_settings())
++
++
++def clear_session_cookie(response: Response) -> None:
++    s = _cookie_settings()
++    response.delete_cookie(at.COOKIE_NAME, path=s["path"], secure=s["secure"], httponly=True, samesite=s["samesite"])
++
++
++async def create_session(user_id: str, oracle_user: str, oracle_password: str, ip: str | None, user_agent: str | None) -> tuple[str, str]:
++    """Persist a login session; returns (session_id, access_jwt)."""
++    sid = at.new_session_id()
++    now = datetime.now(timezone.utc)
++    await db.execute(delete(tables.sessions).where(tables.sessions.c.expires_at < now.isoformat()))   # opportunistic GC
++    await db.execute(insert(tables.sessions).values(
++        sid=sid, user_id=user_id, oracle_user=oracle_user, enc_cred=at.encrypt_secret(oracle_password, sid),
++        created_at=now.isoformat(), last_seen=now.isoformat(),
++        expires_at=(now + timedelta(seconds=at.ABSOLUTE_TTL)).isoformat(),
++        ip=ip, user_agent=(user_agent or "")[:300]))
++    return sid, at.issue_access_token(user_id, sid)
++
++
++async def revoke_session(sid: str) -> None:
++    await db.execute(update(tables.sessions).where(tables.sessions.c.sid == sid, tables.sessions.c.revoked_at.is_(None))
++                     .values(revoked_at=now_iso()))
++
++
++def _allowed_origins() -> set[str]:
++    return {o.strip().rstrip("/") for o in os.environ.get("CORS_ORIGINS", "").split(",") if o.strip() and o.strip() != "*"}
++
++
++def _enforce_csrf(request: Request, sid: str) -> None:
++    """Cookie-authenticated, state-changing requests need (a) a matching Origin and (b) the per-session CSRF token."""
++    if request.method in at.SAFE_METHODS:
++        return
++    origin = request.headers.get("origin")
++    allowed = _allowed_origins()
++    if origin and allowed and origin.rstrip("/") not in allowed:
++        raise HTTPException(403, "Origin not allowed")
++    if not at.verify_csrf(sid, request.headers.get(at.CSRF_HEADER)):
++        raise HTTPException(403, "CSRF token missing or invalid")
++
++
++def _extract_token(request: Request) -> tuple[str | None, bool]:
++    """(token, came_from_cookie). Clerk JWTs also arrive as Bearer tokens; they are told apart by the issuer."""
+     auth = request.headers.get("authorization", "")
+-    oracle_user_hdr = request.headers.get("x-oracle-user", "").strip()
+-    oracle_pass_hdr = request.headers.get("x-oracle-pass", "").strip()
+-    
+-    # 1. Direct Oracle Session Token (format: oracle_<base64json>)
+-    if auth.lower().startswith("bearer oracle_"):
+-        token_str = auth.split(" ", 1)[1][7:] # strip 'oracle_'
+-        try:
+-            payload = json.loads(base64.b64decode(token_str).decode("utf-8"))
+-            uid = payload.get("user_id") or f"oracle_{payload.get('oracle_user', '').lower()}"
+-            oracle_user = payload.get("oracle_user") or oracle_user_hdr
+-            oracle_pass = payload.get("oracle_pass") or oracle_pass_hdr
+-            member = await db.one(select(tables.users).where(tables.users.c['user_id'] == uid))
+-            if not member:
+-                role = payload.get("role", "admin")
+-                await db.execute(pg_insert(tables.users).values(
+-                    user_id=uid, role=role, email=payload.get("email", ""),
+-                    name=payload.get("name", oracle_user), created_at=now_iso()
+-                ).on_conflict_do_nothing(index_elements=["user_id"]))
+-                member = await db.one(select(tables.users).where(tables.users.c['user_id'] == uid))
+-            return {
+-                **member,
+-                "env": ENV,
+-                "role": effective_role(member["role"] if member else "admin"),
+-                "oracle_user": oracle_user,
+-                "oracle_pass": oracle_pass,
+-            }
+-        except Exception:
+-            pass
++    if auth.lower().startswith("bearer "):
++        return auth[7:].strip(), False
++    cookie = request.cookies.get(at.COOKIE_NAME)
++    return (cookie, True) if cookie else (None, False)
++
++
++async def _member_from_session(request: Request, response: Response, token: str, from_cookie: bool) -> dict | None:
++    """Returns the member for one of OUR tokens, None if the token is not ours (e.g. a Clerk token),
++    and raises 401 for ours-but-invalid."""
++    try:
++        claims = at.decode_access_token(token)
++    except at.AuthError as exc:
++        if str(exc) in ("InvalidIssuerError", "InvalidAudienceError", "DecodeError", "InvalidSignatureError", "InvalidAlgorithmError") and not from_cookie:
++            return None                      # not a CostBridge token -> let the Clerk branch try
++        raise HTTPException(401, "Session expired or invalid")
++    if from_cookie:
++        _enforce_csrf(request, claims["sid"])
++    sess = await db.one(select(tables.sessions).where(tables.sessions.c.sid == claims["sid"]))
++    now = datetime.now(timezone.utc)
++    if (not sess or sess["user_id"] != claims["sub"] or sess.get("revoked_at")
++            or datetime.fromisoformat(sess["expires_at"]) <= now):
++        raise HTTPException(401, "Session expired or invalid")
++    member = await db.one(select(tables.users).where(tables.users.c.user_id == claims["sub"]))
++    if not member:
++        raise HTTPException(401, "Unknown user")
++    try:
++        secret = at.Secret(at.decrypt_secret(sess["enc_cred"], sess["sid"])) if sess.get("enc_cred") else None
++    except at.AuthError:
++        raise HTTPException(401, "Session expired or invalid")
++    if at.token_needs_refresh(claims):          # sliding idle timeout: re-issue while the user is active
++        set_session_cookie(response, at.issue_access_token(claims["sub"], claims["sid"]))
++        await db.execute(update(tables.sessions).where(tables.sessions.c.sid == sess["sid"]).values(last_seen=now.isoformat()))
++    return {**member, "env": ENV, "role": effective_role(member["role"]), "auth": "oracle", "sid": sess["sid"],
++            "oracle_user": sess.get("oracle_user"), "_oracle_secret": secret}
++
++
++def service_credentials() -> tuple[str, at.Secret] | None:
++    """Optional integration user for Clerk-authenticated users. Explicit env only; there is no default in code."""
++    user, pw = os.environ.get("ORACLE_SERVICE_USER"), os.environ.get("ORACLE_SERVICE_PASSWORD")
++    return (user, at.Secret(pw)) if user and pw else None
++
++
++def oracle_creds(member: dict) -> tuple[str, str]:
++    """(username, password) to call Oracle on behalf of this member, or 401. Never falls back to shared defaults."""
++    secret = member.get("_oracle_secret")
++    user = member.get("oracle_user")
++    if secret is None or not user:
++        svc = service_credentials()
++        if svc is None:
++            raise HTTPException(401, "Sign in with your Oracle Fusion account to use this feature")
++        user, secret = svc
++    return user, secret.reveal()
++
++
++def public_member(member: dict) -> dict:
++    """Allow-list for anything that is sent to the browser. Never serialise the raw member dict."""
++    keys = ("user_id", "name", "email", "role", "env", "created_at")
++    out = {k: member.get(k) for k in keys}
++    out["auth"] = member.get("auth", "clerk")
++    out["oracle_user"] = member.get("oracle_user") if member.get("auth") == "oracle" else None
++    if member.get("sid"):
++        out["csrf_token"] = at.csrf_token_for(member["sid"])
++    return out
++
++
++async def current_member(request: Request, response: Response) -> dict:
++    token, from_cookie = _extract_token(request)
++    if not token:
++        raise HTTPException(401, "Not signed in")
++
++    # 1. CostBridge session JWT (Oracle sign-in): cookie (+CSRF) or Bearer
++    member = await _member_from_session(request, response, token, from_cookie)
++    if member is not None:
++        return member
+ 
+-    # 2. X-Oracle-User header
+-    if oracle_user_hdr:
+-        uid = f"oracle_{oracle_user_hdr.lower()}"
+-        member = await db.one(select(tables.users).where(tables.users.c['user_id'] == uid))
+-        if not member:
+-            await db.execute(pg_insert(tables.users).values(
+-                user_id=uid, role="admin", email=f"{oracle_user_hdr.lower()}@oracle.internal",
+-                name=oracle_user_hdr, created_at=now_iso()
+-            ).on_conflict_do_nothing(index_elements=["user_id"]))
+-            member = await db.one(select(tables.users).where(tables.users.c['user_id'] == uid))
+-        return {
+-            **member,
+-            "env": ENV,
+-            "role": effective_role(member["role"] if member else "admin"),
+-            "oracle_user": oracle_user_hdr,
+-            "oracle_pass": oracle_pass_hdr or os.environ.get("ORACLE_PASSWORD", ""),
+-        }
+-
+-    # 3. Clerk Auth if present
+-    token = auth[7:] if auth.lower().startswith("bearer ") else request.cookies.get("__session", "")
+-    if token and not token.startswith("oracle_") and os.environ.get("CLERK_SECRET_KEY"):
++    # 2. Clerk
++    if os.environ.get("CLERK_SECRET_KEY"):
+         try:
+-            user = require_user(request)
+-            uid = user["user_id"]
+-            member = await db.one(select(tables.users).where(tables.users.c['user_id'] == uid))
+-            if member is None or not member.get("role"):
+-                prof = await run_in_threadpool(_clerk_profile, uid)
+-                role = "admin" if prof["is_admin"] else DEFAULT_ROLE
+-                await db.execute(update(tables.users).where(tables.users.c.user_id == uid,
+-                                 or_(tables.users.c.role.is_(None), tables.users.c.role == "")).values(role=role))
+-                await db.execute(pg_insert(tables.users).values(user_id=uid, role=role, email=prof["email"],
+-                                 name=prof["name"], created_at=now_iso()).on_conflict_do_nothing(index_elements=["user_id"]))
+-                member = await db.one(select(tables.users).where(tables.users.c.user_id == uid))
+-            if member.get("env") != ENV:
+-                await db.execute(update(tables.users).where(tables.users.c['user_id'] == uid).values({'env': ENV}))
+-            return {
+-                **member,
+-                "env": ENV,
+-                "role": effective_role(member["role"]),
+-                "oracle_user": os.environ.get("ORACLE_USER", "Curtis.Feitty"),
+-                "oracle_pass": os.environ.get("ORACLE_PASSWORD", "Welcome@123"),
+-            }
++            verifier = request.app.dependency_overrides.get(require_user, require_user)   # lets tests swap the Clerk verifier
++            user = verifier(request)
++        except HTTPException:
++            raise
+         except Exception:
+-            pass
++            raise HTTPException(401, "Not signed in")
++        uid = user["user_id"]
++        member = await db.one(select(tables.users).where(tables.users.c['user_id'] == uid))
++        if member is None or not member.get("role"):
++            prof = await run_in_threadpool(_clerk_profile, uid)
++            role = "admin" if prof["is_admin"] else DEFAULT_ROLE
++            await db.execute(update(tables.users).where(tables.users.c.user_id == uid,
++                             or_(tables.users.c.role.is_(None), tables.users.c.role == "")).values(role=role))
++            await db.execute(pg_insert(tables.users).values(user_id=uid, role=role, email=prof["email"],
++                             name=prof["name"], created_at=now_iso()).on_conflict_do_nothing(index_elements=["user_id"]))
++            member = await db.one(select(tables.users).where(tables.users.c.user_id == uid))
++        if member.get("env") != ENV:
++            await db.execute(update(tables.users).where(tables.users.c['user_id'] == uid).values({'env': ENV}))
++        svc = service_credentials()
++        return {**member, "env": ENV, "role": effective_role(member["role"]), "auth": "clerk",
++                "oracle_user": svc[0] if svc else None, "_oracle_secret": svc[1] if svc else None}
+ 
+-    # 4. Fallback default user for local testing
+-    default_uid = "oracle_curtis.feitty"
+-    member = await db.one(select(tables.users).where(tables.users.c['user_id'] == default_uid))
+-    if not member:
+-        await db.execute(pg_insert(tables.users).values(
+-            user_id=default_uid, role="admin", email="curtis.feitty@oraclepdemos.com",
+-            name="Curtis Feitty", created_at=now_iso()
+-        ).on_conflict_do_nothing(index_elements=["user_id"]))
+-        member = await db.one(select(tables.users).where(tables.users.c['user_id'] == default_uid))
+-    return {
+-        **member,
+-        "env": ENV,
+-        "role": effective_role(member["role"] if member else "admin"),
+-        "oracle_user": os.environ.get("ORACLE_USER", "Curtis.Feitty"),
+-        "oracle_pass": os.environ.get("ORACLE_PASSWORD", "Welcome@123"),
+-    }
++    raise HTTPException(401, "Not signed in")
+ 
+ 
+ def require_role(*roles: str):
+--- a/backend/server.py
++++ b/backend/server.py
+@@ -9,7 +9,7 @@
+ 
+ from typing import Literal, Optional
+ 
+-from fastapi import APIRouter, BackgroundTasks, Depends, FastAPI, HTTPException
++from fastapi import APIRouter, BackgroundTasks, Depends, FastAPI, HTTPException, Request, Response
+ from pydantic import BaseModel, Field
+ from backend.oracle_reconcile import oq
+ from starlette.middleware.cors import CORSMiddleware
+@@ -17,14 +17,16 @@
+ 
+ try:
+     from backend.clerk_auth import clerk_router
+-    from backend.core import ACTIVE, ENV, IN_ENV, RANK, ROLES, audit, current_member, database_transaction, db, tables, effective_role, new_id, now_iso, require_role
++    from backend.core import ACTIVE, ENV, IN_ENV, RANK, ROLES, audit, clear_session_cookie, create_session, current_member, database_transaction, db, tables, effective_role, new_id, now_iso, oracle_creds, public_member, require_role, revoke_session, set_session_cookie
++    from backend import auth_tokens as at
+     from backend.engine import PENDING, build_cost_transactions, get_settings, next_status, plan_rows, route_on_submit, step_roles, validate
+     from backend.erp import get_adapter
+     from backend.masterdata import md, source_modes
+     from backend.seed import next_ref, seed
+ except ModuleNotFoundError:
+     from clerk_auth import clerk_router
+-    from core import ACTIVE, ENV, IN_ENV, RANK, ROLES, audit, current_member, database_transaction, db, tables, effective_role, new_id, now_iso, require_role
++    from core import ACTIVE, ENV, IN_ENV, RANK, ROLES, audit, clear_session_cookie, create_session, current_member, database_transaction, db, tables, effective_role, new_id, now_iso, oracle_creds, public_member, require_role, revoke_session, set_session_cookie
++    import auth_tokens as at
+     from engine import PENDING, build_cost_transactions, get_settings, next_status, plan_rows, route_on_submit, step_roles, validate
+     from erp import get_adapter
+     from masterdata import md, source_modes
+@@ -108,6 +110,7 @@
+ 
+ @app.on_event("startup")
+ async def startup():
++    at.validate_config()          # AUTH_MASTER_KEY must be set (>=32 random bytes)
+     await db.initialize()
+     async with db.transaction():
+         await db.scalar(select(func.pg_advisory_xact_lock(714237)))
+@@ -127,110 +130,126 @@
+ 
+ 
+ class OracleLoginIn(BaseModel):
+-    username: str
+-    password: str
++    username: str = Field(max_length=100)
++    password: str = Field(max_length=at.MAX_PASSWORD_LEN)
+ 
+ 
+-@api.post("/auth/oracle-login")
+-async def oracle_login(body: OracleLoginIn):
+-    username = body.username.strip()
+-    password = body.password.strip()
+-    if not username or not password:
+-        raise HTTPException(400, "Username and password are required")
+-    base = os.environ.get("ORACLE_FUSION_BASE", "https://fa-eubg-test-saasfademo1.ds-fa.oraclepdemos.com")
+-    
+-    display_name = username
+-    email = f"{username.lower()}@oracle.internal"
+-    person_id = None
+-    person_number = None
++_throttle = at.LoginThrottle(max_failures=5, window=15 * 60)
++_INVALID = "Invalid Oracle credentials. Please verify your username and password."
++
++
++def _client_ip(request: Request) -> str:
++    # Only trust X-Forwarded-For when the app really sits behind your own proxy (TRUST_PROXY=1).
++    if os.environ.get("TRUST_PROXY") == "1":
++        fwd = request.headers.get("x-forwarded-for", "")
++        if fwd:
++            return fwd.split(",")[0].strip()
++    return request.client.host if request.client else "unknown"
+ 
++
++async def _oracle_verify(username: str, password: str) -> dict:
++    """Authenticate against Oracle Fusion and return the identity Oracle reports.
++    Fails closed: the user is only accepted after a successful authenticated Oracle call.
++    401 -> bad credentials. 403 on one resource only means 'no privilege there', so we continue to a second probe."""
++    base = os.environ.get("ORACLE_FUSION_BASE", "https://fa-eubg-test-saasfademo1.ds-fa.oraclepdemos.com")
++    ident = {"username": username, "name": username, "email": f"{username.lower()}@oracle.internal",
++             "person_id": None, "person_number": None}
++    verified = False
+     async with httpx.AsyncClient(auth=(username, password), timeout=25) as client:
+         try:
+-            r = await client.get(
+-                f"{base}/hcmRestApi/resources/11.13.18.05/userAccounts",
+-                params={"q": f"Username='{username.upper()}'"},
+-                headers={"Accept": "application/json"}
+-            )
+-            if r.status_code == 200:
+-                items = r.json().get("items", [])
+-                if items:
+-                    u_info = items[0]
+-                    person_id = u_info.get("PersonId")
+-            elif r.status_code in (401, 403):
+-                raise HTTPException(401, "Invalid Oracle credentials. Please verify your username and password.")
+-        except HTTPException:
+-            raise
+-        except Exception:
+-            pass
+-
+-        if person_id:
++            r = await client.get(f"{base}/hcmRestApi/resources/11.13.18.05/userAccounts",
++                                 params={"q": f"Username='{oq(username.upper())}'", "limit": 1},
++                                 headers={"Accept": "application/json"})
++        except httpx.HTTPError:
++            raise HTTPException(502, "Oracle Fusion is not reachable right now")
++        if r.status_code == 401:
++            raise HTTPException(401, _INVALID)
++        if r.status_code == 200:
++            verified = True
++            items = r.json().get("items", [])
++            if items:
++                ident["person_id"] = items[0].get("PersonId")
++        if not verified:
+             try:
+-                r_w = await client.get(
+-                    f"{base}/hcmRestApi/resources/11.13.18.05/workers",
+-                    params={"q": f"PersonId={person_id}", "expand": "names,emails"},
+-                    headers={"Accept": "application/json"}
+-                )
+-                if r_w.status_code == 200 and r_w.json().get("items"):
+-                    w = r_w.json()["items"][0]
++                rp = await client.get(f"{base}/fscmRestApi/resources/11.13.18.05/projects",
++                                      params={"limit": 1, "fields": "ProjectNumber"}, headers={"Accept": "application/json"})
++            except httpx.HTTPError:
++                raise HTTPException(502, "Oracle Fusion is not reachable right now")
++            if rp.status_code == 401:
++                raise HTTPException(401, _INVALID)
++            if not rp.is_success:
++                raise HTTPException(401, _INVALID)          # 403/5xx: do not issue a session on an unverified login
++        if ident["person_id"]:
++            try:
++                rw = await client.get(f"{base}/hcmRestApi/resources/11.13.18.05/workers",
++                                      params={"q": f"PersonId={int(ident['person_id'])}", "expand": "names,emails"},
++                                      headers={"Accept": "application/json"})
++                if rw.status_code == 200 and rw.json().get("items"):
++                    w = rw.json()["items"][0]
+                     names = w.get("names", {}).get("items", [{}]) if isinstance(w.get("names"), dict) else w.get("names", [{}])
+                     emails = w.get("emails", {}).get("items", [{}]) if isinstance(w.get("emails"), dict) else w.get("emails", [{}])
+-                    display_name = names[0].get("DisplayName") or display_name
+-                    email = emails[0].get("EmailAddress") or email
+-                    person_number = str(w.get("PersonNumber") or "").strip()
+-            except Exception:
+-                pass
+-        else:
+-            try:
+-                r_p = await client.get(
+-                    f"{base}/fscmRestApi/resources/11.13.18.05/projects",
+-                    params={"limit": 1, "fields": "ProjectNumber"},
+-                    headers={"Accept": "application/json"}
+-                )
+-                if r_p.status_code in (401, 403):
+-                    raise HTTPException(401, "Invalid Oracle credentials. Please verify your username and password.")
+-                elif not r_p.is_success:
+-                    raise HTTPException(400, f"Oracle error: {r_p.text[:200]}")
+-            except HTTPException:
+-                raise
+-            except Exception as e:
+-                raise HTTPException(400, f"Failed to connect to Oracle: {str(e)}")
++                    ident["name"] = (names[0] if names else {}).get("DisplayName") or ident["name"]
++                    ident["email"] = (emails[0] if emails else {}).get("EmailAddress") or ident["email"]
++                    ident["person_number"] = str(w.get("PersonNumber") or "").strip() or None
++            except (httpx.HTTPError, ValueError):
++                pass                                          # profile enrichment is best-effort
++    return ident
++
++
++@api.post("/auth/oracle-login")
++async def oracle_login(body: OracleLoginIn, request: Request, response: Response):
++    username = body.username.strip()
++    password = body.password                      # never strip/alter a password
++    if not at.USERNAME_RE.match(username) or not password:
++        raise HTTPException(400, "A valid Oracle username and password are required")
++    ip = _client_ip(request)
++    keys = (f"ip:{ip}", f"user:{username.lower()}")
++    wait = _throttle.retry_after(*keys)
++    if wait:
++        raise HTTPException(429, "Too many failed sign-in attempts. Try again later.", headers={"Retry-After": str(wait)})
++
++    try:
++        ident = await _oracle_verify(username, password)
++    except HTTPException as exc:
++        if exc.status_code == 401:
++            _throttle.record_failure(*keys)
++            logger.warning("oracle login failed user=%s ip=%s", username.lower(), ip)
++        raise
++    _throttle.reset(f"user:{username.lower()}")
+ 
+     uid = f"oracle_{username.lower()}"
+-    role = "admin"
++    initial = at.resolve_initial_role(username, ROLES)       # explicit map, otherwise 'pending'. Never 'admin' by default.
+     await db.execute(pg_insert(tables.users).values(
+-        user_id=uid, role=role, email=email, name=display_name, created_at=now_iso()
+-    ).on_conflict_do_update(index_elements=["user_id"], set_={"name": display_name, "email": email, "role": role}))
+-    
+-    token_data = {
+-        "user_id": uid,
+-        "oracle_user": username,
+-        "oracle_pass": password,
+-        "name": display_name,
+-        "email": email,
+-        "role": role,
+-        "person_number": person_number,
+-        "person_id": person_id
+-    }
+-    raw_token = base64.b64encode(json.dumps(token_data).encode("utf-8")).decode("utf-8")
+-    token = f"oracle_{raw_token}"
++        user_id=uid, role=initial, email=ident["email"], name=ident["name"], created_at=now_iso()
++    ).on_conflict_do_update(index_elements=["user_id"], set_={"name": ident["name"], "email": ident["email"]}))   # role is NOT overwritten
++    if initial != "pending":      # mapped users that were previously 'pending' get their mapped role; admin edits stick
++        await db.execute(update(tables.users).where(tables.users.c.user_id == uid,
++                         or_(tables.users.c.role.is_(None), tables.users.c.role.in_(["", "pending"]))).values(role=initial))
++    member = await db.one(select(tables.users).where(tables.users.c.user_id == uid))
++
++    sid, token = await create_session(uid, username, password, ip, request.headers.get("user-agent"))
++    set_session_cookie(response, token)
++    await audit("auth", uid, "login", {"name": ident["name"], "user_id": uid, "role": member["role"]}, {"ip": ip})
+     return {
+-        "user": {
+-            "user_id": uid,
+-            "name": display_name,
+-            "email": email,
+-            "role": role,
+-            "oracle_user": username,
+-            "person_number": person_number,
+-        },
+-        "token": token
++        "user": {"user_id": uid, "name": ident["name"], "email": ident["email"], "role": effective_role(member["role"]),
++                 "oracle_user": username, "person_number": ident["person_number"]},
++        "csrf_token": at.csrf_token_for(sid),
++        "expires_in": at.ACCESS_TTL,
+     }
+ 
+ 
++@api.post("/auth/logout")
++async def logout(response: Response, member: dict = Depends(current_member)):
++    if member.get("sid"):
++        await revoke_session(member["sid"])
++    clear_session_cookie(response)
++    return {"ok": True}
++
++
+ @api.get("/oracle/my-projects")
+ @api.get("/oracle/projects")
+ async def get_my_oracle_projects(member: dict = Depends(current_member)):
+-    username = member.get("oracle_user") or os.environ.get("ORACLE_USER", "Curtis.Feitty")
+-    password = member.get("oracle_pass") or os.environ.get("ORACLE_PASSWORD", "Welcome@123")
++    username, password = oracle_creds(member)
+     base = os.environ.get("ORACLE_FUSION_BASE", "https://fa-eubg-test-saasfademo1.ds-fa.oraclepdemos.com")
+ 
+     items = []
+@@ -304,8 +323,7 @@
+ 
+ @api.get("/oracle/projects/{project_number}/tasks")
+ async def get_project_tasks(project_number: str, member: dict = Depends(current_member)):
+-    username = member.get("oracle_user") or os.environ.get("ORACLE_USER", "Curtis.Feitty")
+-    password = member.get("oracle_pass") or os.environ.get("ORACLE_PASSWORD", "Welcome@123")
++    username, password = oracle_creds(member)
+     base = os.environ.get("ORACLE_FUSION_BASE", "https://fa-eubg-test-saasfademo1.ds-fa.oraclepdemos.com")
+ 
+     is_digits = str(project_number).isdigit()
+@@ -383,8 +401,7 @@
+ 
+ @api.get("/oracle/projects/{project_number}/team")
+ async def get_project_team(project_number: str, member: dict = Depends(current_member)):
+-    username = member.get("oracle_user") or os.environ.get("ORACLE_USER", "Curtis.Feitty")
+-    password = member.get("oracle_pass") or os.environ.get("ORACLE_PASSWORD", "Welcome@123")
++    username, password = oracle_creds(member)
+     base = os.environ.get("ORACLE_FUSION_BASE", "https://fa-eubg-test-saasfademo1.ds-fa.oraclepdemos.com")
+ 
+     is_digits = str(project_number).isdigit()
+@@ -506,7 +523,7 @@
+ # ---------- Users ----------
+ @api.get("/me")
+ async def me(member: dict = Depends(current_member)):
+-    return member
++    return public_member(member)
+ 
+ 
+ @api.get("/users")
+@@ -1358,7 +1375,11 @@
+ @api.post("/erp/push")
+ @api.post("/erp/push-oracle")
+ async def erp_push(member: dict = Depends(require_role(*ERP_ROLES))):
+-    adapter = get_adapter(user=member.get("oracle_user"), password=member.get("oracle_pass"))
++    try:
++        username, password = oracle_creds(member)
++    except HTTPException:
++        raise HTTPException(400, "Oracle connection is not configured: sign in with an Oracle account (or set ORACLE_SERVICE_USER / ORACLE_SERVICE_PASSWORD)")
++    adapter = get_adapter(user=username, password=password)
+     if not adapter:
+         raise HTTPException(400, "Oracle connection is not configured")
+ 
+@@ -1596,5 +1617,9 @@
+ app.include_router(api)
+ app.include_router(md)
+ app.include_router(clerk_router)
+-app.add_middleware(CORSMiddleware, allow_credentials=True, allow_origins=os.environ.get("CORS_ORIGINS", "*").split(","),
+-                   allow_methods=["*"], allow_headers=["*"])
++_cors = [o.strip().rstrip("/") for o in os.environ.get("CORS_ORIGINS", "http://localhost:3000,http://127.0.0.1:3000").split(",") if o.strip()]
++if "*" in _cors:
++    raise RuntimeError("CORS_ORIGINS must list explicit origins: '*' cannot be combined with credentialed cookies")
++app.add_middleware(CORSMiddleware, allow_credentials=True, allow_origins=_cors,
++                   allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
++                   allow_headers=["Authorization", "Content-Type", "X-CSRF-Token"])
+--- a/backend/database.py
++++ b/backend/database.py
+@@ -65,6 +65,12 @@
+       CheckConstraint("base_rate >= 0 AND multiplier >= 0 AND premium >= 0"))
+ Table("users", metadata, Column("user_id", Text, primary_key=True), Column("role", Text),
+       Column("email", Text), Column("name", Text), Column("env", Text), Column("created_at", Text))
++
++# Server-side login sessions. The Oracle password is stored only AES-256-GCM encrypted (see auth_tokens.py).
++Table("sessions", metadata, Column("sid", Text, primary_key=True), Column("user_id", Text, nullable=False),
++      Column("oracle_user", Text), Column("enc_cred", Text), Column("created_at", Text, nullable=False),
++      Column("last_seen", Text), Column("expires_at", Text, nullable=False), Column("revoked_at", Text),
++      Column("ip", Text), Column("user_agent", Text))
+ Table("settings", metadata, identity(), Column("rate_source", JSONB, nullable=False),
+       Column("budget_behavior", Text, nullable=False), money("budget_warning_pct", nullable=False),
+       Column("tolerance_pct", JSONB, nullable=False), Column("tolerance_behavior", Text, nullable=False),
+--- a/frontend/src/lib/api.js
++++ b/frontend/src/lib/api.js
+@@ -1,46 +1,69 @@
+-import axios from "axios";
+-import { useMemo } from "react";
+-import { useAuth } from "@clerk/react";
+-
+-export const API = `${process.env.REACT_APP_BACKEND_URL || "http://127.0.0.1:8001"}/api`;
+-
+-export function useApi() {
+-  const { getToken } = useAuth();
+-  return useMemo(() => {
+-    const inst = axios.create({ baseURL: API });
+-    inst.interceptors.request.use(async (c) => {
+-      try {
+-        const rawSess = localStorage.getItem("cb_oracle_session");
+-        if (rawSess) {
+-          const sess = JSON.parse(rawSess);
+-          if (sess?.token) c.headers.Authorization = `Bearer ${sess.token}`;
+-          if (sess?.oracle_user) c.headers["X-Oracle-User"] = sess.oracle_user;
+-          if (sess?.oracle_pass) c.headers["X-Oracle-Pass"] = sess.oracle_pass;
+-          return c;
+-        }
+-      } catch {}
+-      try {
+-        const t = await getToken();
+-        if (t) c.headers.Authorization = `Bearer ${t}`;
+-      } catch {}
+-      return c;
+-    });
+-    return inst;
+-  }, [getToken]);
+-}
+-
+-export const errMsg = (e) => {
+-  const d = e?.response?.data?.detail;
+-  if (Array.isArray(d)) return d.map((x) => `${x.loc?.slice(-1)[0] || ""} ${x.msg}`).join("; ");
+-  return d || e?.message || "Something went wrong";
+-};
+-
+-export const usd = (n) =>
+-  new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 2 }).format(Number(n || 0));
+-export const num = (n, d = 1) => (n === null || n === undefined || n === "" ? "-" : Number(n).toLocaleString("en-US", { maximumFractionDigits: d }));
+-export const today = () => new Date().toISOString().slice(0, 10);
+-
+-export const ROLE_LABEL = {
+-  admin: "Admin", master_data_admin: "Master Data Admin", cost_controller: "Cost Controller", project_manager: "Project Manager",
+-  store_manager: "Store Manager", foreman: "Foreman", pending: "Awaiting access",
+-};
++import axios from "axios";
++import { useMemo } from "react";
++import { useAuth } from "@clerk/react";
++
++export const API = `${process.env.REACT_APP_BACKEND_URL || "http://127.0.0.1:8001"}/api`;
++
++const ORACLE_KEY = "cb_oracle_session";   // UI hint only: { user }. It never contains a token or a password.
++const CSRF_KEY = "cb_csrf";               // per-session CSRF token (sessionStorage = cleared when the tab closes)
++
++export const clearOracleSession = () => {
++  try { localStorage.removeItem(ORACLE_KEY); sessionStorage.removeItem(CSRF_KEY); } catch {}
++};
++
++export function useApi() {
++  const { getToken } = useAuth();
++  return useMemo(() => {
++    // withCredentials: the browser sends the HttpOnly session cookie. JavaScript can never read the JWT.
++    const inst = axios.create({ baseURL: API, withCredentials: true });
++    inst.interceptors.request.use(async (c) => {
++      let oracle = false;
++      try { oracle = Boolean(localStorage.getItem(ORACLE_KEY)); } catch {}
++      if (oracle) {
++        try {
++          const csrf = sessionStorage.getItem(CSRF_KEY);
++          if (csrf) c.headers["X-CSRF-Token"] = csrf;
++        } catch {}
++        return c;
++      }
++      try {
++        const t = await getToken();
++        if (t) c.headers.Authorization = `Bearer ${t}`;
++      } catch {}
++      return c;
++    });
++    inst.interceptors.response.use(
++      (r) => {
++        // /me returns the CSRF token again so a page reload can recover it
++        if (r.config?.url?.endsWith("/me") && r.data?.csrf_token) {
++          try { sessionStorage.setItem(CSRF_KEY, r.data.csrf_token); } catch {}
++        }
++        return r;
++      },
++      (e) => {
++        if (e?.response?.status === 401 && localStorage.getItem(ORACLE_KEY)) {
++          clearOracleSession();
++          if (!window.location.pathname.startsWith("/sign-in")) window.location.href = "/sign-in";
++        }
++        return Promise.reject(e);
++      },
++    );
++    return inst;
++  }, [getToken]);
++}
++
++export const errMsg = (e) => {
++  const d = e?.response?.data?.detail;
++  if (Array.isArray(d)) return d.map((x) => `${x.loc?.slice(-1)[0] || ""} ${x.msg}`).join("; ");
++  return d || e?.message || "Something went wrong";
++};
++
++export const usd = (n) =>
++  new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 2 }).format(Number(n || 0));
++export const num = (n, d = 1) => (n === null || n === undefined || n === "" ? "-" : Number(n).toLocaleString("en-US", { maximumFractionDigits: d }));
++export const today = () => new Date().toISOString().slice(0, 10);
++
++export const ROLE_LABEL = {
++  admin: "Admin", master_data_admin: "Master Data Admin", cost_controller: "Cost Controller", project_manager: "Project Manager",
++  store_manager: "Store Manager", foreman: "Foreman", pending: "Awaiting access",
++};
+--- a/frontend/src/components/auth/OracleSignIn.jsx
++++ b/frontend/src/components/auth/OracleSignIn.jsx
+@@ -5,8 +5,8 @@
+ import { LogIn, KeyRound, User, Sparkles } from "lucide-react";
+ 
+ export default function OracleSignIn({ onLoginSuccess, onSwitchToClerk }) {
+-  const [username, setUsername] = useState("Curtis.Feitty");
+-  const [password, setPassword] = useState("Welcome@123");
++  const [username, setUsername] = useState("");
++  const [password, setPassword] = useState("");
+   const [loading, setLoading] = useState(false);
+   const [error, setError] = useState("");
+ 
+@@ -19,19 +19,17 @@
+     setLoading(true);
+     setError("");
+     try {
+-      const res = await axios.post(`${API}/auth/oracle-login`, {
+-        username: username.trim(),
+-        password: password.trim(),
+-      });
++      const res = await axios.post(
++        `${API}/auth/oracle-login`,
++        { username: username.trim(), password },          // password is sent once, over TLS, and is never stored in the browser
++        { withCredentials: true },
++      );
+       const data = res.data;
+-      if (data.token) {
+-        const sessionData = {
+-          token: data.token,
+-          user: data.user,
+-          oracle_user: username.trim(),
+-          oracle_pass: password.trim(),
+-        };
++      if (data.user) {
++        const sessionData = { user: data.user, oracle_user: data.user.oracle_user };
+         localStorage.setItem("cb_oracle_session", JSON.stringify(sessionData));
++        sessionStorage.setItem("cb_csrf", data.csrf_token);
++        setPassword("");
+         toast.success(`Welcome, ${data.user.name || username}! Signed in to Oracle Fusion.`);
+         if (onLoginSuccess) {
+           onLoginSuccess(sessionData);
+@@ -48,9 +46,9 @@
+     }
+   };
+ 
+-  const setPreset = (u, p) => {
++  const setPreset = (u) => {
+     setUsername(u);
+-    setPassword(p);
++    setPassword("");
+     setError("");
+   };
+ 
+@@ -72,16 +70,17 @@
+         </div>
+       )}
+ 
+-      {/* Preset Accounts for Testing */}
++      {/* Demo usernames (never passwords). Hidden unless REACT_APP_SHOW_DEMO_ACCOUNTS=1 */}
++      {process.env.REACT_APP_SHOW_DEMO_ACCOUNTS === "1" && (
+       <div className="mb-5 rounded-lg border border-amber-500/20 bg-amber-500/5 p-3">
+         <div className="mb-2 flex items-center text-[11px] font-medium text-amber-400">
+           <Sparkles className="mr-1.5 h-3.5 w-3.5" />
+-          Test Accounts (Click to Fill):
++          Demo usernames (click to fill, then type the password):
+         </div>
+         <div className="flex flex-wrap gap-2">
+           <button
+             type="button"
+-            onClick={() => setPreset("Curtis.Feitty", "Welcome@123")}
++            onClick={() => setPreset("Curtis.Feitty")}
+             className={`rounded border px-2.5 py-1 text-xs transition-colors ${
+               username === "Curtis.Feitty"
+                 ? "border-amber-400 bg-amber-500/20 text-amber-200 font-semibold"
+@@ -92,7 +91,7 @@
+           </button>
+           <button
+             type="button"
+-            onClick={() => setPreset("ramya.dm", "TLS@1234")}
++            onClick={() => setPreset("ramya.dm")}
+             className={`rounded border px-2.5 py-1 text-xs transition-colors ${
+               username === "ramya.dm"
+                 ? "border-amber-400 bg-amber-500/20 text-amber-200 font-semibold"
+@@ -103,6 +102,7 @@
+           </button>
+         </div>
+       </div>
++      )}
+ 
+       <form onSubmit={handleSubmit} className="space-y-4">
+         <div>
+--- a/frontend/src/components/Layout.jsx
++++ b/frontend/src/components/Layout.jsx
+@@ -6,7 +6,7 @@
+   FileSpreadsheet, Database, ShieldCheck, Menu, X, Layers,
+ } from "lucide-react";
+ import { useApp } from "@/context/AppContext";
+-import { ROLE_LABEL, useApi } from "@/lib/api";
++import { ROLE_LABEL, useApi, clearOracleSession } from "@/lib/api";
+ 
+ const NAV = [
+   ["dashboard", "/", "Dashboard", LayoutDashboard],
+@@ -81,8 +81,9 @@
+           </div>
+           {localStorage.getItem("cb_oracle_session") ? (
+             <button
+-              onClick={() => {
+-                localStorage.removeItem("cb_oracle_session");
++              onClick={async () => {
++                try { await api.post("/auth/logout"); } catch {}      // revokes the server-side session
++                clearOracleSession();
+                 window.location.href = "/sign-in";
+               }}
+               title="Sign out of Oracle Fusion session"

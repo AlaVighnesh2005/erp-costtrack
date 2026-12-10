@@ -64,7 +64,7 @@ def local_client():
 
     asyncio.run(create_schema())
     original_adapter = server.get_adapter
-    server.get_adapter = lambda: None
+    server.get_adapter = lambda user=None, password=None: None
     app.dependency_overrides[require_user] = identity
     try:
         with TestClient(app, raise_server_exceptions=False) as client:

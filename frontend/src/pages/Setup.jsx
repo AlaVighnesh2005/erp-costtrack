@@ -4,6 +4,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { useApp } from "@/context/AppContext";
+import { usePendingAction } from "@/hooks/usePendingAction";
 import { Field, PageHeader, Sel } from "@/components/common";
 import { errMsg, useApi } from "@/lib/api";
 
@@ -21,8 +22,9 @@ const Reasons = () => {
   const api = useApi();
   const { master, reloadMaster } = useApp();
   const [v, setV] = useState({ code: "", name: "", resource_type: "equipment" });
-  const add = async () => { try { await api.post("/reason-codes", v); setV({ ...v, code: "", name: "" }); await reloadMaster(); toast.success("Reason code added"); } catch (e) { toast.error(errMsg(e)); } };
-  const del = async (id) => { await api.delete(`/reason-codes/${id}`); await reloadMaster(); };
+  const { pending, run } = usePendingAction();
+  const add = () => run("add", async () => { try { await api.post("/reason-codes", v); setV({ ...v, code: "", name: "" }); await reloadMaster(); toast.success("Reason code added"); } catch (e) { toast.error(errMsg(e)); } });
+  const del = (id) => run("delete", async () => { try { await api.delete(`/reason-codes/${id}`); await reloadMaster(); } catch (e) { toast.error(errMsg(e)); } });
   return (
     <div className="cb-card p-5">
       <h3 className="mb-4 text-base font-semibold md:text-lg">Reason codes</h3>
@@ -30,14 +32,14 @@ const Reasons = () => {
         <thead><tr><th className="cb-th">Code</th><th className="cb-th">Description</th><th className="cb-th">Applies to</th><th className="cb-th" /></tr></thead>
         <tbody>{master.reason_codes.map((r) => (
           <tr key={r.id} className="cb-row"><td className="cb-td num text-xs">{r.code}</td><td className="cb-td">{r.name}</td><td className="cb-td capitalize">{r.resource_type}</td>
-            <td className="cb-td text-right"><button onClick={() => del(r.id)} className="text-muted-foreground hover:text-rose-400" data-testid={`reason-delete-${r.code}`}><Trash2 className="h-4 w-4" /></button></td></tr>
+            <td className="cb-td text-right"><button disabled={!!pending} onClick={() => del(r.id)} className="text-muted-foreground hover:text-destructive disabled:opacity-50" data-testid={`reason-delete-${r.code}`}><Trash2 className="h-4 w-4" /></button></td></tr>
         ))}</tbody>
       </table>
       <div className="mt-4 flex flex-wrap items-end gap-3">
         <Field label="Code"><input className="cb-input w-32" value={v.code} onChange={(e) => setV({ ...v, code: e.target.value })} data-testid="reason-code-input" /></Field>
         <Field label="Description"><input className="cb-input w-64" value={v.name} onChange={(e) => setV({ ...v, name: e.target.value })} data-testid="reason-name-input" /></Field>
         <Field label="Applies to"><Sel className="w-36" value={v.resource_type} onChange={(e) => setV({ ...v, resource_type: e.target.value })} options={[{ value: "equipment", label: "Equipment" }, { value: "material", label: "Material" }]} /></Field>
-        <Button disabled={!v.code || !v.name} onClick={add} data-testid="reason-add-btn">Add</Button>
+        <Button disabled={!!pending || !v.code || !v.name} onClick={add} data-testid="reason-add-btn">{pending === "add" ? "Adding…" : "Add"}</Button>
       </div>
     </div>
   );
@@ -47,20 +49,25 @@ export default function Setup() {
   const api = useApi();
   const { master, reloadMaster } = useApp();
   const [s, setS] = useState(() => JSON.parse(JSON.stringify(master.settings)));
-  const [busy, setBusy] = useState(false);
+  const { pending, run } = usePendingAction();
   const up = (patch) => setS((x) => ({ ...x, ...patch }));
   const upO = (k, sub, val) => setS((x) => ({ ...x, oracle: { ...x.oracle, [k]: sub ? { ...x.oracle[k], [sub]: val } : val } }));
-  const save = async () => {
-    setBusy(true);
-    try { const { _id, id, ...body } = s; await api.put("/settings", body); await reloadMaster(); toast.success("Setup saved"); }
-    catch (e) { toast.error(errMsg(e)); } finally { setBusy(false); }
-  };
+  const save = () => run("save", async () => {
+    try {
+      const { _id, id, ...body } = s;
+      delete body.rate_source; // Rate Cards manages pricing independently of this form.
+      await api.put("/settings", body);
+      await reloadMaster();
+      toast.success("Setup saved");
+    }
+    catch (e) { toast.error(errMsg(e)); }
+  });
   const toggleSpecial = (code, on) => up({ special_hour_types: on ? [...new Set([...s.special_hour_types, code])] : s.special_hour_types.filter((c) => c !== code) });
 
   return (
     <div>
       <PageHeader eyebrow="Setup / Configuration" title="Setup" desc="Per-deployment behavior - no code change needed. Applies to every new submission."
-        actions={<Button onClick={save} disabled={busy} data-testid="setup-save-btn">Save setup</Button>} />
+        actions={<Button onClick={save} disabled={!!pending} data-testid="setup-save-btn">{pending ? "Saving setup…" : "Save setup"}</Button>} />
       <div className="space-y-6">
         <Section title="Budget check" desc="Cumulative actuals vs ERP task budget.">
           <Field label="Behavior"><Sel data-testid="setup-budget-behavior" value={s.budget_behavior} onChange={(e) => up({ budget_behavior: e.target.value })} options={BEHAV} /></Field>
@@ -81,8 +88,9 @@ export default function Setup() {
             options={[{ value: "cost_controller", label: "Cost Controller" }, { value: "project_manager", label: "Project Manager" }, { value: "admin", label: "Admin" }]} /></Field>
           <div className="flex flex-col gap-3">
             <span className="text-[11px] font-semibold uppercase tracking-[0.12em] text-muted-foreground">Triggers special approval</span>
-            {[["DOWN", "Equipment downtime"], ["MAINT", "Equipment maintenance"], ["IDLE", "Equipment idle"]].map(([c, l]) => (
-              <label key={c} className="flex items-center gap-2 text-sm"><Switch checked={s.special_hour_types.includes(c)} onCheckedChange={(v) => toggleSpecial(c, v)} data-testid={`setup-special-${c}`} />{l}</label>
+            {(master.hour_types || []).filter((hour) => hour.resource_type === "equipment" && hour.active !== false && hour.code !== "REG")
+              .map(({ code: c, name }) => (
+              <label key={c} className="flex items-center gap-2 text-sm"><Switch checked={s.special_hour_types.includes(c)} onCheckedChange={(v) => toggleSpecial(c, v)} data-testid={`setup-special-${c}`} />Equipment {name.toLowerCase()}</label>
             ))}
             <label className="flex items-center gap-2 text-sm"><Switch checked={s.special_on_wastage} onCheckedChange={(v) => up({ special_on_wastage: v })} data-testid="setup-special-wastage" />Material wastage</label>
           </div>

@@ -41,12 +41,28 @@ def test_crew_publish_missing_resource(c, crew_b):
 
 # Removing a plan row must not count as "unmodified from plan" (bypasses exception management / auto-approval)
 def test_dropped_plan_row_not_unmodified(c, crew_b):
-    af = c["foreman"].get("/plans/autofill", params={"type": "labor", "project_number": "PRJ-1042", "task_number": "Struct-WBS-2",
-                                                   "crew_id": crew_b, "date": "2027-03-10"}).json()["lines"]
-    assert len(af) >= 2
-    d = c["foreman"].post("/transactions/preview", {"type": "labor", "project_number": "PRJ-1042", "task_number": "Struct-WBS-2", "date": "2027-03-10",
-                                                   "crew_id": crew_b, "mode": "plan", "lines": af[:1]}).json()
-    assert d["validation"]["unmodified_from_plan"] is False
+    # Own the fixture instead of relying on a date in the rolling sample seed.
+    response = c["admin"].post("/plans", {"kind": "crew", "project_number": "PRJ-1042", "task_number": "Struct-WBS-2",
+        "crew_id": crew_b, "shift": "QA", "start_date": "2032-03-01", "end_date": "2032-03-31",
+        "lines": [{"resource_type": "labor", "resource_number": number, "hours": {"REG": 8}}
+                  for number in ("E-10021", "E-10022")]})
+    assert response.status_code == 200, response.text
+    plan = response.json()
+    try:
+        assert c["admin"].post(f"/plans/{plan['id']}/publish").status_code == 200
+        autofill = c["foreman"].get("/plans/autofill", params={"type": "labor", "project_number": "PRJ-1042",
+            "task_number": "Struct-WBS-2", "crew_id": crew_b, "date": "2032-03-10"}).json()
+        assert len(autofill["lines"]) == 2
+        body = {"type": "labor", "project_number": "PRJ-1042", "task_number": "Struct-WBS-2", "date": "2032-03-10",
+                "crew_id": crew_b, "mode": "plan", "plan_id": plan["id"], "lines": autofill["lines"]}
+        full = c["foreman"].post("/transactions/preview", body)
+        assert full.status_code == 200, full.text
+        assert full.json()["validation"]["unmodified_from_plan"] is True
+        dropped = c["foreman"].post("/transactions/preview", {**body, "lines": autofill["lines"][:1]})
+        assert dropped.status_code == 200, dropped.text
+        assert dropped.json()["validation"]["unmodified_from_plan"] is False
+    finally:
+        _cleanup_plan(c, plan)
 
 
 # Client-supplied plan_line/planned_hours must be verified against a published plan server-side

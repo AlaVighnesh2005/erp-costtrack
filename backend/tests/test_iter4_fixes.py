@@ -127,6 +127,12 @@ class TestForemanRedaction:
         s = next(b for b in br if b["bonus_type"] == "Safety")
         assert s["amount"] == 10
 
+    def test_rate_cards_require_a_pricing_role(self, c):
+        assert c["foreman"].get("/rate-cards").status_code == 403
+        assert c["store_manager"].get("/rate-cards").status_code == 403
+        response = c["project_manager"].get("/rate-cards")
+        assert response.status_code == 200 and any("base_rate" in row for row in response.json())
+
 
 # --- master data delete/status rules
 class TestMasterDataRules:
