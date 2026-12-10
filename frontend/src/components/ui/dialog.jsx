@@ -23,9 +23,8 @@ const DialogOverlay = React.forwardRef(({ className, ...props }, ref) => (
 ))
 DialogOverlay.displayName = DialogPrimitive.Overlay.displayName
 
-const DialogContent = React.forwardRef(({ className, children, ...props }, ref) => (
-  <DialogPortal>
-    <DialogOverlay />
+const DialogContent = React.forwardRef(({ className, children, allowPopoverScroll = false, ...props }, ref) => {
+  const panel = (
     <DialogPrimitive.Content
       ref={ref}
       className={cn(
@@ -40,8 +39,16 @@ const DialogContent = React.forwardRef(({ className, children, ...props }, ref) 
         <span className="sr-only">Close</span>
       </DialogPrimitive.Close>
     </DialogPrimitive.Content>
-  </DialogPortal>
-))
+  )
+
+  return (
+    <DialogPortal>
+      {/* Nest under the scroll lock so portaled pickers can scroll without unlocking the page. */}
+      {allowPopoverScroll ? <DialogOverlay>{panel}</DialogOverlay> : <DialogOverlay />}
+      {!allowPopoverScroll && panel}
+    </DialogPortal>
+  )
+})
 DialogContent.displayName = DialogPrimitive.Content.displayName
 
 const DialogHeader = ({

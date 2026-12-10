@@ -57,13 +57,23 @@ export default function MasterList() {
   const read = useCallback(async (signal) => ({ ...(await api.get(`/md/${entity}`, { params: f, signal })).data, entity }), [api, entity, f]);
   const { data: d, error, reload: load } = usePageData(read);
   useEffect(() => {
-    if (!editor || entity !== "items" || d?.entity !== entity || d.mode === "erp" || !params.has("add_item")) return;
+    if (!editor || entity !== "items" || d?.entity !== entity) return;
+    const manage = params.get("manage_item");
+    const add = d.mode !== "erp" && params.has("add_item");
+    if (!manage && !add) return;
     setShowHistory(false);
-    setRec({ status: "Active", ...(unit ? { business_unit_name: unit } : {}) });
     const next = new URLSearchParams(params);
-    next.delete("add_item");
+    if (manage) {
+      const item = master.items.find((row) => row.id === manage);
+      if (item) setRec(item);
+      else toast.error("This item is no longer available. Search the item list to see its current status.");
+      next.delete("manage_item");
+    } else {
+      setRec({ status: "Active", ...(unit ? { business_unit_name: unit } : {}) });
+      next.delete("add_item");
+    }
     setParams(next, { replace: true });
-  }, [d, editor, entity, params, setParams, unit]);
+  }, [d, editor, entity, master.items, params, setParams, unit]);
   if (!cfg) return <div>Unknown entity</div>;
   const showRates = entity !== "items" || me.role !== "foreman";
   const fields = cfg.fields.filter(([key]) => showRates || key !== "unit_cost");
@@ -92,6 +102,17 @@ export default function MasterList() {
     }
     catch (e) { toast.error(errMsg(e)); }
   });
+  const removeItem = () => {
+    if (!window.confirm(`Delete the unused item "${rec.number}"?`)) return;
+    return run("delete", async () => {
+      try {
+        await api.delete(`/md/items/${encodeURIComponent(rec.id)}`);
+        setRec(null);
+        await Promise.all([load(), reloadMaster()]);
+        toast.success("Material item deleted");
+      } catch (error) { toast.error(errMsg(error)); }
+    });
+  };
 
   return (
     <div>
@@ -178,6 +199,8 @@ export default function MasterList() {
                   {!rec.id && <Button variant="outline" disabled={!!pending} onClick={() => save(true)} data-testid="md-save-new-btn">{pending === "save-new" ? "Saving…" : "Save & New"}</Button>}
                   {rec.id && !erp && <Button variant="ghost" disabled={!!pending} onClick={() => setStatus(rec.status === "Inactive" ? "Active" : "Inactive")} data-testid="md-toggle-status-btn">
                     {pending === "status" ? "Updating status…" : rec.status === "Inactive" ? "Reactivate" : "Deactivate"}</Button>}
+                  {entity === "items" && rec.id && !erp && d?.mode !== "erp" &&
+                    <Button variant="ghost" disabled={!!pending} onClick={removeItem}>Delete unused item</Button>}
                 </div>
               )}
               </>}

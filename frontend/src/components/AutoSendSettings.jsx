@@ -197,7 +197,7 @@ function BatchProjectSchedules({ options, initialProject, browserZone, onClose, 
     }
   });
   return <Dialog open onOpenChange={(open) => { if (!open && !pending) onClose(); }}>
-    <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-3xl">
+    <DialogContent allowPopoverScroll className="max-h-[90dvh] overflow-y-auto sm:max-w-3xl">
       <DialogHeader>
         <DialogTitle>Schedule several projects</DialogTitle>
         <DialogDescription>Choose up to 12 projects and set the cutoff for each one. Only your approved costs can be sent.</DialogDescription>
@@ -353,7 +353,7 @@ function PersonalAutoSend({ project, workDates, activeDate }) {
       </div>
     </section>
     <Dialog open={projectEnabled && editing} onOpenChange={(open) => { if (!open && !pending) setForm(null); }}>
-      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-lg">
+      <DialogContent allowPopoverScroll className="max-h-[90dvh] overflow-y-auto sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>Edit automatic sending</DialogTitle>
           <DialogDescription>Set a cutoff for your approved costs on {project}. A running server worker can send them while your browser is closed.</DialogDescription>

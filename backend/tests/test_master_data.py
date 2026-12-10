@@ -3,7 +3,7 @@ import time
 import uuid
 
 import pytest
-from sqlalchemy import select, update, delete
+from sqlalchemy import select, insert, update, delete
 from backend.database import t as tables
 
 SUF = uuid.uuid4().hex[:6].upper()
@@ -237,6 +237,108 @@ def test_new_bonus_type_and_overlapping_dates(c):
     later = admin.post("/bonus-rates", {**rate, "create_type": False, "effective_from": "2026-10-11", "effective_to": None})
     assert later.status_code == 200, later.text
     assert c["foreman"].post("/bonus-rates", rate).status_code == 403
+
+
+def test_unused_bonus_type_rename_and_delete_reach_foreman_entry(c):
+    admin, foreman = c["admin"], c["foreman"]
+    original, renamed = f"QA bonus {SUF}", f"QA renamed {SUF}"
+    initial = {"bonus_type": original, "basis": "per_day", "amount": 10, "effective_from": "2026-01-01",
+               "effective_to": "2026-10-25", "create_type": True}
+    first = admin.post("/bonus-rates", initial)
+    assert first.status_code == 200, first.text
+    later = admin.post("/bonus-rates", {**initial, "effective_from": "2026-10-26", "effective_to": None, "create_type": False})
+    assert later.status_code == 200, later.text
+    path = f"/bonus-rates/{first.json()['id']}"
+    later_path = f"/bonus-rates/{later.json()['id']}"
+    scope = {"project_number": "PRJ-1042", "task_number": "Civil-WBS-3", "type": "labor", "date": "2026-11-15"}
+
+    updated = admin.put(path, {**initial, "bonus_type": renamed, "amount": 13})
+    assert updated.status_code == 200, updated.text
+    assert updated.json()["amount"] == 13
+    options = foreman.get("/entry/context", params=scope)
+    assert options.status_code == 200, options.text
+    bonus_rows = options.json()["bonus_rates"]
+    assert sorted(row["amount"] for row in bonus_rows if row["bonus_type"] == renamed) == [10, 13]
+    assert not any(row["bonus_type"] == original for row in bonus_rows)
+    assert foreman.delete(path).status_code == 403
+    assert admin.delete(path).status_code == 200
+    assert admin.delete(later_path).status_code == 200
+    options = foreman.get("/entry/context", params=scope).json()
+    assert not any(row["bonus_type"] == renamed for row in options["bonus_rates"])
+    assert not any(row["meaning"] == renamed for row in options["lookups"])
+
+
+def test_used_bonus_cannot_be_deleted_or_renamed(c, sql):
+    admin = c["admin"]
+    name = f"QA recorded bonus {SUF}"
+    rate = {"bonus_type": name, "basis": "per_day", "amount": 10, "effective_from": "2026-01-01", "create_type": True}
+    created = admin.post("/bonus-rates", rate)
+    assert created.status_code == 200, created.text
+    path = f"/bonus-rates/{created.json()['id']}"
+    # Attach the bonus to an existing sampled work record in the disposable schema.
+    tx = tables.transactions
+    record = sql(select(tx.c.id, tx.c.bonuses).where(tx.c.type == "labor", tx.c.status == "approved").limit(1)).mappings().one()
+    try:
+        sql(update(tx).where(tx.c.id == record["id"]).values(
+            bonuses=[{"bonus_type": name, "bonus_rate_id": created.json()["id"], "amount": 10}]))
+        assert admin.delete(path).status_code == 409
+        assert admin.put(path, {**rate, "bonus_type": f"{name} renamed"}).status_code == 409
+    finally:
+        sql(update(tx).where(tx.c.id == record["id"]).values(bonuses=record["bonuses"]))
+        assert admin.delete(path).status_code == 200
+
+
+@pytest.mark.parametrize("kind", ["labor", "equipment"])
+def test_rate_and_custom_hour_changes_reach_planning(c, kind):
+    admin, foreman = c["admin"], c["foreman"]
+    hour = {"resource_type": kind, "code": f"QA_{SUF}", "name": "QA standby", "expenditure_type": "Standby",
+            "requires_reason": False}
+    created = admin.post("/hour-types", hour)
+    assert created.status_code == 201, created.text
+    path = f"/hour-types/{created.json()['id']}"
+    edited = admin.put(path, hour | {"name": "QA revised standby"})
+    assert edited.status_code == 200, edited.text
+    catalog = foreman.get("/planning/catalog", params={"kind": "crew"})
+    assert any(row["id"] == created.json()["id"] and row["name"] == "QA revised standby"
+               for row in catalog.json()["hour_types"])
+    rate = {"resource_type": kind, "key": f"QA grade {SUF}", "hour_type": hour["code"], "base_rate": 22,
+            "effective_from": "2026-01-01"}
+    response = admin.post("/rate-cards", rate)
+    assert response.status_code == 200, response.text
+    rate_path = f"/rate-cards/{response.json()['id']}"
+    assert admin.put(rate_path, rate | {"base_rate": 23}).json()["base_rate"] == 23
+    assert admin.delete(path).status_code == 409
+    assert foreman.delete(path).status_code == 403
+    assert admin.delete(rate_path).status_code == 200
+    assert admin.delete(path).status_code == 200
+    assert not any(row["id"] == created.json()["id"]
+                   for row in foreman.get("/planning/catalog", params={"kind": "crew"}).json()["hour_types"])
+
+
+def test_material_price_changes_keep_foreman_rates_private(c, sql):
+    admin, foreman = c["admin"], c["foreman"]
+    item = {"number": f"MAT-{SUF}", "description": "QA material", "uom": "EA", "unit_cost": 8}
+    response = admin.post("/md/items", item)
+    assert response.status_code == 200, response.text
+    item_id = response.json()["id"]
+    path = f"/md/items/{item_id}"
+    assert admin.put(path, {"unit_cost": 9}).json()["unit_cost"] == 9
+    assert next(row for row in admin.get("/planning/catalog", params={"kind": "material"}).json()["items"]
+                if row["id"] == item_id)["unit_cost"] == 9
+    assert "unit_cost" not in next(row for row in foreman.get("/planning/catalog", params={"kind": "material"}).json()["items"]
+                                   if row["id"] == item_id)
+    assert foreman.delete(path).status_code == 403
+    plan_id = str(uuid.uuid4())
+    sql(insert(tables.plans).values(id=plan_id, kind="material", project_number="PRJ-1042",
+        task_number="Civil-WBS-3", start_date="2026-11-01", end_date="2026-11-30", status="draft",
+        lines=[{"item_number": item["number"], "planned_qty": 3}]))
+    try:
+        assert admin.delete(path).status_code == 409
+    finally:
+        sql(delete(tables.plans).where(tables.plans.c.id == plan_id))
+    assert admin.delete(path).status_code == 200
+    assert not any(row["id"] == item_id
+                   for row in foreman.get("/planning/catalog", params={"kind": "material"}).json()["items"])
 
 
 def test_equipment_down_requires_reason(c):

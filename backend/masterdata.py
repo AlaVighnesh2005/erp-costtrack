@@ -75,6 +75,9 @@ async def _referenced(entity: str, doc: dict) -> bool:
     if entity in ("employees", "equipment") and await db.one(select(tables.plans).where(
             tables.plans.c.lines.contains([{"resource_number": doc["number"]}]))):
         return True
+    if entity == "items" and await db.one(select(tables.plans.c.id).where(tables.plans.c.kind == "material",
+            tables.plans.c.lines.contains([{"item_number": doc["number"]}])).limit(1)):
+        return True
     ref = ENT[entity]["ref"]
     if not ref:
         return False
@@ -255,8 +258,10 @@ async def delete(entity: str, rid: str, member: dict = Depends(require_role(*EDI
     doc = await db.one(select(getattr(tables, entity)).where(getattr(tables, entity).c['id'] == rid))
     if not doc:
         raise HTTPException(404, "Not found")
-    if is_erp(doc) or await _referenced(entity, doc):
-        raise HTTPException(409, "Used in transactions or ERP-sourced - deactivate instead")
+    if is_erp(doc):
+        raise HTTPException(409, "Oracle controls this record.")
+    if await _referenced(entity, doc):
+        raise HTTPException(409, "This record is used in a plan or entry. Deactivate it to preserve the record.")
     await db.execute(sql_delete(getattr(tables, entity)).where(getattr(tables, entity).c['id'] == rid))
     await audit(entity, rid, "deleted", member)
     return {"ok": True}

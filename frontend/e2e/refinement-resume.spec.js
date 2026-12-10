@@ -10,7 +10,7 @@ async function login(page, user) {
   await expect(page.getByTestId("labor-entry-project-select")).toBeVisible();
 }
 
-test("bonus types can be created with dates and overlapping rates can be opened for editing", async ({ page }) => {
+test("bonus rates can be renamed and deleted and reach Foreman Labor Entry", async ({ page, browser }) => {
   await login(page, "qa.admin");
   await page.getByTestId("sidebar-nav-rates").click();
   await page.getByTestId("rates-tab-bonus").click();
@@ -28,14 +28,34 @@ test("bonus types can be created with dates and overlapping rates can be opened 
   await page.getByRole("button", { name: "Edit existing rate" }).click();
   await expect(page.getByRole("heading", { name: `Edit ${name} bonus rate` })).toBeVisible();
   await expect(page.getByLabel("Effective from", { exact: true })).toHaveValue("2026-12-12");
+  const renamed = `${name} revised`;
+  await page.getByLabel("Bonus type", { exact: true }).fill(renamed);
+  await page.getByRole("button", { name: "Save changes" }).click();
+  await expect(page.getByTestId("bonus-rates-table").getByRole("row", { name: new RegExp(renamed) })).toContainText("2026-12-15");
 
-  await page.goto("/labor?project_number=QA-PROJECT&task_number=1&crew_id=__manual__&period=custom&start_date=2026-12-12&end_date=2026-12-16");
-  await page.getByTestId("week-open-2026-12-12").click();
-  await page.getByTestId("week-add-row").click();
-  await expect(page.getByLabel("Bonus row 1").locator("option").filter({ hasText: name })).toHaveCount(1);
-  await page.getByTestId("week-open-2026-12-16").click();
-  await page.getByTestId("week-add-row").click();
-  await expect(page.getByLabel("Bonus row 1").locator("option").filter({ hasText: name })).toHaveCount(0);
+  const foreman = await browser.newPage({ baseURL: "http://127.0.0.1:8101" });
+  try {
+    await login(foreman, "qa.foreman");
+    const laborUrl = "/labor?project_number=QA-PROJECT&task_number=1&crew_id=__manual__&period=custom&start_date=2026-12-12&end_date=2026-12-16";
+    await foreman.goto(laborUrl);
+    await foreman.getByTestId("week-open-2026-12-12").click();
+    await foreman.getByTestId("week-add-row").click();
+    await expect(foreman.getByLabel("Bonus row 1").locator("option").filter({ hasText: renamed })).toHaveCount(1);
+    await foreman.getByTestId("week-open-2026-12-16").click();
+    await foreman.getByTestId("week-add-row").click();
+    await expect(foreman.getByLabel("Bonus row 1").locator("option").filter({ hasText: renamed })).toHaveCount(0);
+
+    page.once("dialog", (dialog) => dialog.accept());
+    await page.getByRole("button", { name: `Delete ${renamed} bonus from 2026-12-12` }).click();
+    await expect(page.getByTestId("bonus-rates-table").getByRole("row", { name: new RegExp(renamed) })).toHaveCount(0);
+    await foreman.reload();
+    await foreman.getByTestId("week-open-2026-12-12").click();
+    await foreman.getByTestId("week-add-row").click();
+    await expect(foreman.getByLabel("Bonus row 1")).toBeVisible();
+    await expect(foreman.getByLabel("Bonus row 1").locator("option").filter({ hasText: renamed })).toHaveCount(0);
+  } finally {
+    await foreman.close();
+  }
 });
 
 test("Dashboard search, custom rates and adding materials are available through their normal pages", async ({ page }, info) => {
@@ -226,6 +246,31 @@ test("two projects keep separate cutoffs and a foreman chooses their own schedul
   } finally {
     await foreman.close();
   }
+});
+
+test("the multi-project scheduler scrolls its project list with the mouse wheel", async ({ page }) => {
+  await page.route("**/api/master", async (route) => {
+    const response = await route.fetch();
+    const master = await response.json();
+    const extraProjects = Array.from({ length: 30 }, (_, index) => ({
+      number: `WHEEL-${index + 1}`, name: `Scroll test project ${index + 1}`, source: "oracle",
+    }));
+    await route.fulfill({ response, json: { ...master, projects: [...master.projects, ...extraProjects] } });
+  });
+  await login(page, "qa.admin");
+  await page.goto("/erp#automatic-oracle-sending");
+  await page.getByRole("button", { name: "Schedule several projects" }).click();
+  const dialog = page.getByRole("dialog", { name: "Schedule several projects" });
+  await dialog.getByRole("button", { name: "Oracle projects for automatic sending" }).click();
+  const list = page.getByRole("dialog", { name: "Select projects", exact: true }).getByRole("listbox");
+  await list.hover();
+  await page.mouse.wheel(0, 420);
+  await expect.poll(() => list.evaluate((element) => element.scrollTop), { timeout: 3000 }).toBeGreaterThan(0);
+  await page.mouse.wheel(0, -420);
+  await expect.poll(() => list.evaluate((element) => element.scrollTop), { timeout: 3000 }).toBe(0);
+  await page.keyboard.press("Escape");
+  await expect(list).toBeHidden();
+  await expect(dialog).toBeVisible();
 });
 
 test("selecting several projects offers entry guidance and saves their individual schedules together", async ({ page }) => {

@@ -115,6 +115,16 @@ function HourTypes({ admin }) {
       } catch (error) { toast.error(errMsg(error)); }
     });
   };
+  const remove = (hour) => {
+    if (!window.confirm(`Delete the unused hour type "${hour.name}"?`)) return;
+    return run("delete-hour-type", async () => {
+      try {
+        await api.delete("/hour-types/" + hour.id);
+        await reloadMaster();
+        toast.success("Hour type deleted");
+      } catch (error) { toast.error(errMsg(error)); }
+    });
+  };
   const patch = (values) => setForm({ ...form, ...values });
   return <>
     <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
@@ -131,7 +141,12 @@ function HourTypes({ admin }) {
           <td className="cb-td">{h.requires_reason ? "Required" : "Optional"}</td>
           <td className="cb-td">{h.special_approval ? "Required" : "Standard"}</td>
           <td className="cb-td">{h.active === false ? "Inactive" : "Active"}</td>
-          <td className="cb-td">{admin && <Button size="sm" variant="outline" onClick={() => setForm({ ...h })} aria-label={"Edit " + h.name + " (" + h.resource_type + ")"}>Edit</Button>}</td>
+          <td className="cb-td">{admin && <div className="flex gap-2">
+            <Button size="sm" variant="outline" disabled={!!pending} onClick={() => setForm({ ...h })}
+              aria-label={`Edit ${h.name} (${h.resource_type})`}>Edit</Button>
+            {h.custom && <Button size="sm" variant="ghost" disabled={!!pending} onClick={() => remove(h)}
+              aria-label={`Delete ${h.name} (${h.resource_type})`}>Delete</Button>}
+          </div>}</td>
         </tr>)}</tbody>
       </table>
     </div>
@@ -184,7 +199,7 @@ const BonusRates = ({ admin }) => {
   const rows = master.bonus_rates || [];
   const types = bonusTypeNames(master.lookups, rows);
   const createType = form.bonus_type === NEW_BONUS_TYPE;
-  const label = createType ? name.trim().replace(/\s+/g, " ") : form.bonus_type;
+  const label = (createType ? name : form.bonus_type).trim().replace(/\s+/g, " ");
   const edit = (row) => {
     setError(null);
     setForm({ ...row, effective_to: row.effective_to || "" });
@@ -208,6 +223,20 @@ const BonusRates = ({ admin }) => {
       } catch (e) { setError({ message: errMsg(e), rate_id: e.response?.data?.detail?.rate_id }); }
     });
   };
+  const remove = (row) => {
+    if (!window.confirm(`Delete the unused "${row.bonus_type}" rate starting ${row.effective_from}?`)) return;
+    return run("delete", async () => {
+      try {
+        await api.delete(`/bonus-rates/${row.id}`);
+        if (form.id === row.id) {
+          setForm(blankBonus());
+          setError(null);
+        }
+        await reloadMaster();
+        toast.success("Bonus rate deleted");
+      } catch (error) { toast.error(errMsg(error)); }
+    });
+  };
   return (
     <div className="cb-card space-y-4 p-4">
       <div className="overflow-x-auto"><table className="w-full" data-testid="bonus-rates-table">
@@ -218,14 +247,19 @@ const BonusRates = ({ admin }) => {
             <td className="cb-td">{BONUS_BASIS.find((basis) => basis.value === b.basis)?.label || b.basis}</td>
             <td className="cb-td num">{usd(b.amount)}</td><td className="cb-td whitespace-nowrap">{b.effective_from}</td>
             <td className="cb-td whitespace-nowrap">{b.effective_to || "Open-ended"}</td>
-            {admin && <td className="cb-td"><Button variant="outline" size="sm" type="button" disabled={!!pending}
-              onClick={() => edit(b)} aria-label={`Edit ${b.bonus_type} bonus from ${b.effective_from}`}>Edit</Button></td>}</tr>
+            {admin && <td className="cb-td"><div className="flex gap-2">
+              <Button variant="outline" size="sm" type="button" disabled={!!pending}
+                onClick={() => edit(b)} aria-label={`Edit ${b.bonus_type} bonus from ${b.effective_from}`}>Edit</Button>
+              <Button variant="ghost" size="sm" type="button" disabled={!!pending}
+                onClick={() => remove(b)} aria-label={`Delete ${b.bonus_type} bonus from ${b.effective_from}`}>Delete</Button>
+            </div></td>}</tr>
         ))}</tbody>
       </table></div>
       {admin && <form className="space-y-3 border-t pt-4" onSubmit={save} aria-label="Bonus rate">
         <h3 className="font-semibold">{form.id ? `Edit ${form.bonus_type} bonus rate` : "Add a bonus rate"}</h3>
         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
-          {form.id ? <Field label="Bonus type"><input className="cb-input" value={form.bonus_type} readOnly /></Field>
+          {form.id ? <Field label="Bonus type"><input className="cb-input" aria-label="Bonus type" required maxLength={100}
+            value={form.bonus_type} disabled={!!pending} onChange={(event) => patch({ bonus_type: event.target.value })} /></Field>
             : <Field label="Bonus type"><Sel aria-label="Bonus type" value={form.bonus_type} placeholder="Select" disabled={!!pending}
               onChange={(e) => patch({ bonus_type: e.target.value })}
               options={[...types.map((type) => ({ value: type, label: type })), { value: NEW_BONUS_TYPE, label: "Add a new bonus type" }]} /></Field>}
@@ -240,6 +274,7 @@ const BonusRates = ({ admin }) => {
           <Field label="Effective to (optional)"><input type="date" className="cb-input" aria-label="Effective to" min={form.effective_from}
             value={form.effective_to} disabled={!!pending} onChange={(e) => patch({ effective_to: e.target.value })} /></Field>
         </div>
+        {form.id && <p className="text-sm text-muted-foreground">Renaming updates all rates for this type. Types already used in entries keep their name.</p>}
         {conflicting && <div role="alert" className="flex flex-wrap items-center gap-2 rounded-md border p-3 text-sm">
           <p>{conflicting.bonus_type} already has a rate from {conflicting.effective_from} to {conflicting.effective_to || "open-ended"}.
             Edit that rate or choose dates outside its period.</p>
@@ -367,10 +402,15 @@ export default function RateCards() {
         </div>
         <div className="cb-card overflow-x-auto">
           <table className="w-full" data-testid="item-cost-table">
-            <thead><tr><th className="cb-th">Item</th><th className="cb-th">Description</th><th className="cb-th">UOM</th><th className="cb-th text-right">Unit cost</th><th className="cb-th">Source</th></tr></thead>
+            <thead><tr><th className="cb-th">Item</th><th className="cb-th">Description</th><th className="cb-th">UOM</th><th className="cb-th text-right">Unit cost</th><th className="cb-th">Source</th>{editor && <th className="cb-th">Action</th>}</tr></thead>
             <tbody>{master.items.map((i) => <tr key={i.id} className="cb-row">
               <td className="cb-td num text-xs">{i.number}</td><td className="cb-td">{i.description}</td><td className="cb-td">{i.uom}</td>
               <td className="cb-td num text-right">{i.unit_cost == null ? "Price pending" : usd(i.unit_cost)}</td><td className="cb-td text-xs capitalize text-muted-foreground">{i.source}</td>
+              {editor && <td className="cb-td"><Button variant="outline" size="sm" asChild>
+                <Link to={"/master/items?" + new URLSearchParams({ manage_item: i.id })}>
+                  {i.source === "oracle" ? "View item" : "Manage item"}
+                </Link>
+              </Button></td>}
             </tr>)}</tbody>
           </table>
         </div>

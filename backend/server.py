@@ -464,9 +464,18 @@ async def master(member: dict = Depends(all_active())):
     return await _master_data(member)
 
 
-async def _master_data(member, entry_only=False):
+@api.get("/planning/catalog")
+async def planning_catalog(kind: Literal["crew", "material"], member: dict = Depends(all_active())):
+    await _plan_roles_check(kind, member)
+    field = "hour_types" if kind == "crew" else "items"
+    catalog = await _master_data(member, collections=(field,))
+    return {field: catalog[field]}
+
+
+async def _master_data(member, entry_only=False, collections=None):
     # Entry pages use their existing live scoped APIs for project choices.
-    collections = ("reason_codes", "lookups", "bonus_rates", "hour_types") if entry_only else None
+    if entry_only:
+        collections = ("reason_codes", "lookups", "bonus_rates", "hour_types")
     out = await db.scalar(_master_snapshot_query(collections))
     oracle_projects = {p["number"] for p in out.get("projects", []) if _oracle_project(p)}
     # Oracle WBS choices must be positively confirmed as chargeable leaf tasks.
@@ -1752,15 +1761,19 @@ async def rate_in_use(rate, *, after=None):
         *([tx.c.date > after] if after else []), tx.c.status.in_([*PENDING, "approved", "posted"]), condition)) is not None
 
 
+async def require_active_rate_hour(resource_type, hour_type):
+    hours = tables.hour_types
+    if not await db.one(select(hours.c.id).where(hours.c.resource_type == resource_type,
+            hours.c.code == hour_type, hours.c.active.is_(True)).with_for_update(read=True)):
+        raise HTTPException(422, "Choose an active hour type for this resource.")
+
+
 @api.post("/rate-cards")
 @database_unit
 async def add_rate(body: RateIn, replaces: str | None = None, member: dict = Depends(require_role("admin", "master_data_admin"))):
     values = body.model_dump()
     await lock_rate_scopes(rate_scope(values))
-    hours = tables.hour_types
-    if not await db.one(select(hours.c.id).where(hours.c.resource_type == body.resource_type,
-            hours.c.code == body.hour_type, hours.c.active.is_(True))):
-        raise HTTPException(422, "Choose an active hour type for this resource.")
+    await require_active_rate_hour(body.resource_type, body.hour_type)
     table = tables.rate_cards
     if replaces:
         old = await db.one(select(table).where(table.c.id == replaces).with_for_update())
@@ -1796,6 +1809,8 @@ async def update_rate(rid: str, body: RateIn, member: dict = Depends(require_rol
     changed = {key for key, value in values.items() if value != current[key]}
     if changed - {"effective_to"} and await rate_in_use(current):
         raise HTTPException(409, "This rate is used by an entry. Add a new effective rate to preserve history.")
+    if changed & {"resource_type", "hour_type"}:
+        await require_active_rate_hour(body.resource_type, body.hour_type)
     if values["effective_to"] and (not current["effective_to"] or values["effective_to"] < current["effective_to"]):
         if await rate_in_use(current, after=values["effective_to"]):
             raise HTTPException(409, "Choose an end date that covers the work already priced by this rate.")
@@ -1833,9 +1848,43 @@ class NewBonusRate(BonusRateIn):
     create_type: bool = False
 
 
+def bonus_scope(label):
+    return ("bonus", label.lower(), "")
+
+
+def bonus_lookup(label):
+    lookup = tables.lookups
+    return select(lookup).where(lookup.c.type == "BONUS_TYPE", func.lower(lookup.c.meaning) == label.lower())
+
+
+async def bonus_rate_in_use(rate, *, after=None, include_drafts=False):
+    tx = tables.transactions
+    legacy = [tx.c.bonuses.contains([{"bonus_type": rate["bonus_type"]}]), tx.c.date >= rate["effective_from"]]
+    if rate["effective_to"]:
+        legacy.append(tx.c.date <= rate["effective_to"])
+    used = select(tx.c.id).where(tx.c.type == "labor", or_(
+        tx.c.bonuses.contains([{"bonus_rate_id": rate["id"]}]), and_(*legacy)))
+    if not include_drafts:
+        used = used.where(tx.c.status.in_([*PENDING, "approved", "posted"]))
+    if after:
+        used = used.where(tx.c.date > after)
+    return await db.one(used.limit(1)) is not None
+
+
+async def lock_bonus_rate(rid, new_label=None):
+    query = select(tables.bonus_rates).where(tables.bonus_rates.c.id == rid)
+    current = await db.one(query)
+    if not current:
+        raise HTTPException(404, "Bonus rate not found.")
+    await lock_rate_scopes(bonus_scope(current["bonus_type"]), bonus_scope(new_label or current["bonus_type"]))
+    if await db.one(query.with_for_update()) != current:
+        raise HTTPException(409, "The bonus rate changed. Refresh it and try again.")
+    return current
+
+
 async def check_bonus_window(values, excluded_id=None):
     bonus = tables.bonus_rates
-    query = select(bonus.c.id).where(bonus.c.bonus_type == values["bonus_type"],
+    query = select(bonus.c.id).where(func.lower(bonus.c.bonus_type) == values["bonus_type"].lower(),
         or_(bonus.c.effective_to.is_(None), bonus.c.effective_to >= values["effective_from"]))
     if values["effective_to"]:
         query = query.where(bonus.c.effective_from <= values["effective_to"])
@@ -1851,21 +1900,31 @@ async def check_bonus_window(values, excluded_id=None):
 @database_unit
 async def add_bonus_rate(body: NewBonusRate, member: dict = Depends(require_role("admin", "master_data_admin"))):
     values = body.model_dump(exclude={"create_type"})
+    label = " ".join(body.bonus_type.split())
+    if not label:
+        raise HTTPException(422, "Enter a name for the bonus type.")
+    values["bonus_type"] = label
+    await lock_rate_scopes(bonus_scope(label))
     if body.create_type:
-        label = " ".join(body.bonus_type.split())
-        if not label:
-            raise HTTPException(422, "Enter a name for the bonus type.")
-        await lock_rate_scopes(("bonus_type", label.casefold(), ""))
+        bonus = tables.bonus_rates
         lookup = tables.lookups
-        existing = await db.one(select(lookup.c.id).where(lookup.c.type == "BONUS_TYPE",
-                                                         func.lower(lookup.c.meaning) == label.lower()).limit(1))
-        if existing:
+        if await db.one(bonus_lookup(label).limit(1)) or await db.one(select(bonus.c.id).where(
+                func.lower(bonus.c.bonus_type) == label.lower()).limit(1)):
             raise HTTPException(409, "This bonus type already exists. Choose it from the list.")
         lookup_id = new_id()
         await db.execute(insert(lookup).values(id=lookup_id, type="BONUS_TYPE", code=lookup_id, meaning=label))
         await audit("lookups", lookup_id, "created", member, {"meaning": label, "type": "BONUS_TYPE"})
-        values["bonus_type"] = label
-    await lock_rate_scopes(("bonus", values["bonus_type"], ""))
+    else:
+        # Keep a single spelling for each type so entry selections match their rates.
+        existing = await db.one(bonus_lookup(label).order_by(tables.lookups.c.id).limit(1))
+        if existing:
+            values["bonus_type"] = existing["meaning"]
+        else:
+            bonus = tables.bonus_rates
+            existing_rate = await db.one(select(bonus.c.bonus_type).where(func.lower(bonus.c.bonus_type) == label.lower())
+                                         .order_by(bonus.c.effective_from, bonus.c.id).limit(1))
+            if existing_rate:
+                values["bonus_type"] = existing_rate["bonus_type"]
     await check_bonus_window(values)
     doc = {"id": new_id(), **values}
     await db.execute(insert(tables.bonus_rates).values(dict(doc)))
@@ -1877,29 +1936,60 @@ async def add_bonus_rate(body: NewBonusRate, member: dict = Depends(require_role
 @database_unit
 async def update_bonus_rate(rid: str, body: BonusRateIn, member: dict = Depends(require_role("admin", "master_data_admin"))):
     bonus = tables.bonus_rates
-    query = select(bonus).where(bonus.c.id == rid)
-    current = await db.one(query)
-    if not current:
-        raise HTTPException(404, "Not found")
-    await lock_rate_scopes(("bonus", current["bonus_type"], ""), ("bonus", body.bonus_type, ""))
-    if await db.one(query.with_for_update()) != current:
-        raise HTTPException(409, "The bonus rate changed. Refresh it before editing.")
-    values = body.model_dump()
-    await check_bonus_window(values, excluded_id=rid)
+    label = " ".join(body.bonus_type.split())
+    if not label:
+        raise HTTPException(422, "Enter a name for the bonus type.")
+    current = await lock_bonus_rate(rid, label)
+    values = {**body.model_dump(), "bonus_type": label}
     changed = {key for key, value in values.items() if current[key] != value}
-    if changed:
-        tx = tables.transactions
-        used = select(tx.c.id).where(tx.c.status.in_([*PENDING, "approved", "posted"]), or_(
-            tx.c.bonuses.contains([{"bonus_rate_id": rid}]),
-            and_(tx.c.bonuses.contains([{"bonus_type": current["bonus_type"]}]), tx.c.date >= current["effective_from"],
-                 True if not current["effective_to"] else tx.c.date <= current["effective_to"])))
-        if changed == {"effective_to"} and values["effective_to"]:
-            used = used.where(tx.c.date > values["effective_to"])
-        if (changed != {"effective_to"} or values["effective_to"]) and await db.one(used.limit(1)):
-            raise HTTPException(409, "This bonus rate is part of submitted work. Preserve its covered dates and add a later rate.")
+    old_label = current["bonus_type"]
+    if "bonus_type" in changed:
+        same_type = func.lower(bonus.c.bonus_type) == old_label.lower()
+        if label.lower() != old_label.lower() and (
+            await db.one(bonus_lookup(label).limit(1))
+            or await db.one(select(bonus.c.id).where(func.lower(bonus.c.bonus_type) == label.lower()).limit(1))
+        ):
+            raise HTTPException(409, "That bonus type name is already in use.")
+        for rate in await db.all(select(bonus).where(same_type)):
+            if await bonus_rate_in_use(rate, include_drafts=True):
+                raise HTTPException(409, "This bonus type is used in an entry. Keep its name and create a new bonus type.")
+        lookups = await db.all(bonus_lookup(old_label))
+        if len(lookups) > 1 or any(row.get("source") == "oracle" for row in lookups):
+            raise HTTPException(409, "Manage this bonus type in Master Data before renaming its rates.")
+        if lookups:
+            lookup_id = lookups[0]["id"]
+            await db.execute(update(tables.lookups).where(tables.lookups.c.id == lookup_id).values(meaning=label))
+            await audit("lookups", lookup_id, "renamed", member, {"previous": old_label, "meaning": label})
+        await db.execute(update(bonus).where(same_type, bonus.c.id != rid).values(bonus_type=label))
+    elif changed - {"effective_to"} and await bonus_rate_in_use(current):
+        raise HTTPException(409, "This bonus rate is part of submitted work. Preserve its covered dates and add a later rate.")
+    if values["effective_to"] and (not current["effective_to"] or values["effective_to"] < current["effective_to"]):
+        if await bonus_rate_in_use(current, after=values["effective_to"]):
+            raise HTTPException(409, "Choose an end date that covers the work already priced by this bonus rate.")
+    await check_bonus_window(values, excluded_id=rid)
     await db.execute(update(bonus).where(bonus.c.id == rid).values(values))
-    await audit("bonus_rate", rid, "updated", member, body.model_dump())
-    return await db.one(select(tables.bonus_rates).where(tables.bonus_rates.c['id'] == rid))
+    await audit("bonus_rate", rid, "updated", member, values)
+    return {**current, **values}
+
+
+@api.delete("/bonus-rates/{rid}")
+@database_unit
+async def delete_bonus_rate(rid: str, member: dict = Depends(require_role("admin", "master_data_admin"))):
+    current = await lock_bonus_rate(rid)
+    if await bonus_rate_in_use(current, include_drafts=True):
+        raise HTTPException(409, "This bonus rate is used in an entry. Set an end date to retire it.")
+    bonus = tables.bonus_rates
+    label = current["bonus_type"]
+    await db.execute(delete(bonus).where(bonus.c.id == rid))
+    if not await db.one(select(bonus.c.id).where(func.lower(bonus.c.bonus_type) == label.lower()).limit(1)):
+        # Lookups created by Rate Cards have an internal ID as their code.
+        lookup = tables.lookups
+        generated = await db.execute(delete(lookup).where(lookup.c.type == "BONUS_TYPE",
+            lookup.c.id == lookup.c.code, func.lower(lookup.c.meaning) == label.lower()).returning(lookup.c.id))
+        for lookup_id in generated.scalars():
+            await audit("lookups", lookup_id, "deleted", member, {"meaning": label})
+    await audit("bonus_rate", rid, "unused rate deleted", member, {"bonus_type": label})
+    return {"deleted": True}
 
 
 class HourTypeIn(BaseModel):
@@ -1949,6 +2039,31 @@ async def update_hour_type(hid: str, body: HourTypeIn, member: dict = Depends(re
     await db.execute(update(tables.hour_types).where(tables.hour_types.c.id == hid).values(**values))
     await audit("hour_type", hid, "updated", member, values)
     return {**current, **values}
+
+
+@api.delete("/hour-types/{hid}")
+@database_unit
+async def delete_hour_type(hid: str, member: dict = Depends(require_role("admin"))):
+    hours = tables.hour_types
+    current = await db.one(select(hours).where(hours.c.id == hid).with_for_update())
+    if not current:
+        raise HTTPException(404, "Hour type not found.")
+    if not current["custom"]:
+        raise HTTPException(409, "Built-in hour types cannot be deleted.")
+    kind, code = current["resource_type"], current["code"]
+    rates, tx, plans = tables.rate_cards, tables.transactions, tables.plans
+    plan_lines = select(func.jsonb_array_elements(plans.c.lines).label("line")).where(plans.c.kind == "crew").subquery()
+    used = select(or_(
+        select(rates.c.id).where(rates.c.resource_type == kind, rates.c.hour_type == code).exists(),
+        select(tx.c.id).where(tx.c.type == kind, tx.c.lines.contains([{"hour_type": code}])).exists(),
+        select(plan_lines.c.line).where(plan_lines.c.line.op("->>")("resource_type") == kind,
+            func.jsonb_exists(plan_lines.c.line.op("->")("hours"), code)).exists(),
+    ))
+    if await db.scalar(used):
+        raise HTTPException(409, "This hour type is used in a rate, plan, or entry. Make it inactive instead.")
+    await db.execute(delete(hours).where(hours.c.id == hid))
+    await audit("hour_type", hid, "unused hour type deleted", member, {"code": code, "resource_type": kind})
+    return {"deleted": True}
 
 
 class ReasonIn(BaseModel):

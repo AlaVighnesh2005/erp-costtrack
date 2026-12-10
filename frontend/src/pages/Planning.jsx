@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { LoadingPanel } from "@/components/LoadingState";
 import { usePageData } from "@/hooks/usePageData";
 import { Link } from "react-router-dom";
@@ -53,8 +53,8 @@ const PlanList = ({ plans, onOpen, crews, activeId }) => (
   </div>
 );
 
-const CrewGrid = ({ plan, setPlan, master, labor, equipment, savedTeam }) => {
-  const types = master.hour_types.filter((h) => h.active !== false ||
+const CrewGrid = ({ plan, setPlan, hourTypes, labor, equipment, savedTeam }) => {
+  const types = hourTypes.filter((h) => h.active !== false ||
     plan.lines.some((line) => line.resource_type === h.resource_type && line.hours?.[h.code] != null));
   const COLS = [...new Map(types.map((h) => [h.code, [h.code, h.name]])).values()];
   const htFor = (rt) => types.filter((h) => h.resource_type === rt).map((h) => h.code);
@@ -147,7 +147,7 @@ const MaterialGrid = ({ plan, setPlan, items }) => {
   );
 };
 
-const Editor = ({ kind, plan, published, setPlan, onSaved, onNew }) => {
+const Editor = ({ kind, plan, published, setPlan, onSaved, onNew, catalog }) => {
   const api = useApi();
   const { me, master, reloadMaster, mergeOracleWorker } = useApp();
   const { pending: busy, run } = usePendingAction();
@@ -183,7 +183,7 @@ const Editor = ({ kind, plan, published, setPlan, onSaved, onNew }) => {
   const equipment = equipmentForPlan(master.equipment, selectedProject,
     new Set(mappings.filter((row) => row.type === "equipment" && row.organization?.trim()).map((row) => row.local_number)));
   const mappedItems = new Set(mappings.filter((row) => row.type === "material").map((row) => row.local_number));
-  const items = master.items.filter((row) => openRecord(row)
+  const items = (catalog?.items || master.items).filter((row) => openRecord(row)
     && (!oracleProject || mappedItems.has(row.number) || (row.source !== "sample"
       && (!row.business_unit_name || row.business_unit_name === selectedProject.client))));
   const crews = master.crews.filter((c) => !plan.project_number
@@ -265,7 +265,8 @@ const Editor = ({ kind, plan, published, setPlan, onSaved, onNew }) => {
           <Button size="sm" variant="ghost" onClick={addLine} data-testid={`${kind}-plan-add-line-btn`}><Plus className="mr-1 h-4 w-4" />{kind === "crew" ? "Add resource / equipment" : "Add item"}</Button>
         </div>
       </div>
-      {kind === "crew" ? <CrewGrid plan={plan} setPlan={setPlan} master={master} labor={labor} equipment={equipment} savedTeam={savedTeam} />
+      {kind === "crew" ? <CrewGrid plan={plan} setPlan={setPlan} hourTypes={catalog?.hour_types || master.hour_types}
+        labor={labor} equipment={equipment} savedTeam={savedTeam} />
         : <MaterialGrid plan={plan} setPlan={setPlan} items={items} />}
       <p className="text-xs text-muted-foreground">
         {kind === "crew" ? "Planned hours apply to each day in the range - same hour-type taxonomy as Rate Cards and Timesheets. Publishing checks that no resource is double-booked on the same shift." :
@@ -299,6 +300,35 @@ const PlanTab = ({ kind }) => {
       ...(linked?.start_date && linked?.end_date ? { start_date: linked.start_date, end_date: linked.end_date } : {}) };
   };
   const [plan, setPlan] = useState(initialPlan);
+  const [catalog, setCatalog] = useState(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    let pending = false;
+    let checkedAt = 0;
+    const refresh = async () => {
+      if (pending || document.visibilityState === "hidden" || Date.now() - checkedAt < 30000) return;
+      pending = true;
+      try {
+        const { data } = await api.get("/planning/catalog", { params: { kind }, signal: controller.signal });
+        if (!controller.signal.aborted) setCatalog({ api, kind, data });
+      } catch {
+        // Keep the current choices while the next visible refresh retries.
+      } finally {
+        pending = false;
+        checkedAt = Date.now();
+      }
+    };
+    refresh();
+    const timer = window.setInterval(refresh, 60000);
+    window.addEventListener("focus", refresh);
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      controller.abort();
+      window.clearInterval(timer);
+      window.removeEventListener("focus", refresh);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  }, [api, kind]);
   const read = useCallback(async (signal) => (await api.get("/plans", { params: { kind }, signal })).data, [api, kind]);
   const { data: plans, error, reload } = usePageData(read);
   const open = (p) => setPlan({ ...blank(kind), ...p, crew_id: p.crew_id || "", lines: p.lines.map((l) => ({ ...l, hours: { ...(l.hours || {}) } })) });
@@ -309,6 +339,7 @@ const PlanTab = ({ kind }) => {
           : <LoadingPanel message="Loading plans…" error={error} onRetry={reload} />}
       </div>
       <Editor kind={kind} plan={plan} published={plans?.find((row) => row.id === plan.id && row.status === "published")}
+        catalog={catalog?.api === api && catalog.kind === kind ? catalog.data : null}
         setPlan={setPlan} onSaved={reload} onNew={() => setPlan(initialPlan())} />
     </div>
   );
