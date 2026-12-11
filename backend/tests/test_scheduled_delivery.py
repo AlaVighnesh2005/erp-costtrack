@@ -4,6 +4,7 @@ import base64
 from contextlib import suppress
 from datetime import date, datetime, timedelta, timezone
 import json
+from unittest.mock import AsyncMock
 from urllib.parse import parse_qs
 from zoneinfo import ZoneInfo
 
@@ -32,8 +33,23 @@ def test_cutoffs_resolve_clock_gaps_and_repeated_times():
         2026, 11, 1, 21, tzinfo=timezone.utc)
 
 
-@pytest.mark.parametrize("mode,configured,starts", [(None, True, True), (None, False, False), ("external", True, False)])
-def test_api_manages_the_configured_sender(monkeypatch, mode, configured, starts):
+@pytest.mark.parametrize("run_dates,expected_day", [([], 11), (["2026-12-11"], 12)])
+def test_next_cutoff_skips_a_day_the_schedule_has_already_run(monkeypatch, run_dates, expected_day):
+    monkeypatch.setattr(auto_send.db, "all", AsyncMock(return_value=[{"local_date": day} for day in run_dates]))
+    now = datetime(2026, 12, 11, 12, 59, tzinfo=ZoneInfo("Asia/Calcutta"))
+    schedule = {"time_zone": "Asia/Calcutta", "send_time": "13:00"}
+
+    assert asyncio.run(auto_send.next_available_cutoff(now, schedule, "schedule-id")) == datetime(
+        2026, 12, expected_day, 7, 30, tzinfo=timezone.utc)
+
+
+@pytest.mark.parametrize("mode,auth_mode,configured,starts", [
+    (None, "service", True, True),
+    (None, "service", False, False),
+    (None, "personal", False, True),
+    ("external", "personal", True, False),
+])
+def test_api_manages_the_configured_sender(monkeypatch, mode, auth_mode, configured, starts):
     from contextlib import asynccontextmanager
 
     adapter = object()
@@ -66,6 +82,7 @@ def test_api_manages_the_configured_sender(monkeypatch, mode, configured, starts
     monkeypatch.setattr(server, "recover_expired_batches", no_op)
     monkeypatch.setattr(auto_send_worker, "integration_adapter", lambda: adapter if configured else None)
     monkeypatch.setattr(auto_send_worker, "run_worker", worker)
+    monkeypatch.setenv("ORACLE_AUTO_SEND_AUTH", auth_mode)
     if mode is None:
         monkeypatch.delenv("ORACLE_AUTO_SEND_MODE", raising=False)
     else:
@@ -75,7 +92,7 @@ def test_api_manages_the_configured_sender(monkeypatch, mode, configured, starts
         await server.startup()
         await asyncio.sleep(0)
         task = getattr(server.app.state, "oracle_send_worker", None)
-        assert running == ([(True, adapter)] if starts else [])
+        assert running == ([(True, adapter if configured else None)] if starts else [])
         await server.shutdown()
         assert closed == [True]
         if starts:
@@ -89,6 +106,8 @@ def test_oracle_sign_in_opt_in_requires_its_personal_connection(local_client, pu
         raise AssertionError("An Oracle sign-in without credentials must not use the integration connection")
 
     monkeypatch.setattr(entry_context, "adapter_for", unexpected_adapter)
+    monkeypatch.setenv("ORACLE_AUTO_SEND_AUTH", "personal")
+    monkeypatch.setattr(auto_send, "worker_state", AsyncMock(return_value="ready"))
     member = {"auth": "oracle", "user_id": "test-foreman", "oracle_user": "qa-foreman"}
     schedule = auto_send.PersonalSchedule(enabled=True, time_zone="Asia/Kolkata", send_time="18:00")
     with pytest.raises(HTTPException) as error:
@@ -155,9 +174,12 @@ def test_managed_sender_requires_an_explicit_integration_account(c, push_case, m
     monkeypatch.delenv("ORACLE_SERVICE_USER", raising=False)
     monkeypatch.delenv("ORACLE_SERVICE_PASSWORD", raising=False)
     monkeypatch.delenv("ORACLE_AUTO_SEND_MODE", raising=False)
+    monkeypatch.setenv("ORACLE_AUTO_SEND_AUTH", "service")
     monkeypatch.setenv("ORACLE_FUSION_BASE", "https://oracle.example.test")
     path = "/erp/auto-send/projects/" + push_case["project"]
-    assert c["admin"].get(path).json()["worker_state"] == "missing_integration_account"
+    status = c["admin"].get(path)
+    assert status.status_code == 200, status.text
+    assert status.json()["worker_state"] == "missing_integration_account"
     response = c["admin"].put(path, {"enabled": True, "time_zone": "Asia/Kolkata", "send_time": "18:00"})
     assert response.status_code == 409
     assert "Oracle integration username" in response.json()["detail"]
@@ -414,6 +436,7 @@ def test_saving_identical_preferences_preserves_a_due_run(local_client, push_cas
     monkeypatch.setattr(auto_send, "utc_now", lambda: now)
     monkeypatch.setattr(entry_context, "_verified_project", verified_project)
     monkeypatch.setattr(entry_context, "adapter_for", lambda member: Oracle())
+    monkeypatch.setenv("ORACLE_AUTO_SEND_AUTH", "service")
 
     async def exercise():
         pref_id = project + "-personal"
@@ -574,6 +597,8 @@ def test_signed_in_user_schedules_with_no_service_account_and_can_sign_out(
     client = httpx.AsyncClient
     allow = True
     posts = []
+    second_id = push_case["cost_id"] + "-2"
+    second_ref = push_case["payload"]["OriginalTransactionReference"] + "-2"
 
     async def verify(user, secret):
         assert (user, secret) == (username, password)
@@ -593,7 +618,7 @@ def test_signed_in_user_schedules_with_no_service_account_and_can_sign_out(
                 "ProjectId": 8771, "ProjectStatus": "Active"}], "hasMore": False})
         assert request.method == "POST" and request.url.path.endswith("/unprocessedProjectCosts")
         posts.append(json.loads(request.content))
-        return httpx.Response(201, json={"UnprocessedTransactionReferenceId": "76123"})
+        return httpx.Response(201, json={"UnprocessedTransactionReferenceId": str(76122 + len(posts))})
 
     monkeypatch.setattr(server, "_oracle_verify", verify)
     monkeypatch.setattr(auto_send, "worker_state", ready)
@@ -614,6 +639,15 @@ def test_signed_in_user_schedules_with_no_service_account_and_can_sign_out(
             entry_id = project + "-" + state
             await db.execute(insert(tx).values({**original, "id": entry_id, "ref": entry_id, "status": state}))
         await db.execute(update(cost).where(cost.c.id == push_case["cost_id"]).values(oracle_target_origin=origin))
+        if outcome == "sent":
+            await db.execute(insert(cost).values(id=second_id, ref=second_ref, transaction_id=push_case["tx_id"],
+                kind="project_cost", type="labor", amount=480, status="queued", created_at="2026-11-13",
+                oracle_target_origin=origin, payload={**push_case["payload"], "OriginalTransactionReference": second_ref}))
+        for suffix, destination in (("legacy", None), ("other-tenant", "https://another.example.test")):
+            line_id = push_case["cost_id"] + "-" + suffix
+            await db.execute(insert(cost).values(id=line_id, ref=line_id, transaction_id=push_case["tx_id"],
+                kind="project_cost", type="labor", amount=480, status="queued", created_at="2026-11-13",
+                oracle_target_origin=destination, payload={}))
         await db.execute(insert(tables.erp_auto_send_projects).values(project_number=project, **{**policy, "enabled": False}))
 
     local_client.portal.call(seed)
@@ -621,12 +655,14 @@ def test_signed_in_user_schedules_with_no_service_account_and_can_sign_out(
     assert offered.status_code == 200, offered.text
     assert offered.json()["auth_mode"] == "personal"
     work = offered.json()["work"]
-    assert work["queued"] == 1 and work["in_review"] == 1 and work["draft"]["id"] == project + "-draft"
+    assert work["queued"] == (2 if outcome == "sent" else 1) and work["needs_destination_review"] == 2
+    assert work["in_review"] == 1 and work["draft"]["id"] == project + "-draft"
     request = {**policy, "start_my_schedule": True, "include_existing": True}
     assert local_client.put(path, json=request, headers=headers).status_code == 409
     scheduled = local_client.put(path, json={**request, "resume_project": True}, headers=headers)
     assert scheduled.status_code == 200, scheduled.text
     assert password not in scheduled.text and "enc_cred" not in scheduled.text
+    assert scheduled.json()["work"]["needs_destination_review"] == 2
     summary = scheduled.json()["personal"]
     cutoff = datetime.fromisoformat(summary["next_run_at"])
     saved = local_client.portal.call(db.one, select(connection).where(connection.c.user_id == owner))
@@ -652,8 +688,12 @@ def test_signed_in_user_schedules_with_no_service_account_and_can_sign_out(
     local_client.portal.call(auto_send_worker.tick, sender, cutoff)
     line = local_client.portal.call(db.one, select(cost).where(cost.c.id == push_case["cost_id"]))
     if outcome == "sent":
-        assert len(posts) == 1 and line["oracle_unprocessed_reference"] == "76123"
-        assert line["send_mode"] == "personal" and line["send_started_at"]
+        second = local_client.portal.call(db.one, select(cost).where(cost.c.id == second_id))
+        assert sorted(p["OriginalTransactionReference"] for p in posts) == sorted([
+            push_case["payload"]["OriginalTransactionReference"], second_ref,
+        ])
+        assert {line["oracle_unprocessed_reference"], second["oracle_unprocessed_reference"]} == {"76123", "76124"}
+        assert all(row["send_mode"] == "personal" and row["send_started_at"] for row in (line, second))
     else:
         assert posts == [] and line["status"] == "queued" and line["send_started_at"] is None
         if outcome == "invalid":

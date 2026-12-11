@@ -155,6 +155,19 @@ test("first-time ERP opt-in sends the backlog selection and explains OAuth readi
   });
 });
 
+test("an active schedule explains why queued costs with an unverified Oracle destination cannot send", async () => {
+  mockApi.get.mockResolvedValue({ data: { ...policy, auth_mode: "personal",
+    personal: { ...preferences, worker_state: "ready" },
+    work: { queued: 0, in_review: 0, needs_destination_review: 2 },
+  } });
+  await render(<ProjectAutoSend projects={[project]} initialProject={project.number} />);
+
+  expect(host.textContent).toContain("2 of your approved cost lines need Oracle destination verification");
+  expect(host.textContent).not.toContain("no approved costs ready");
+  expect(host.textContent).not.toContain("Open Planning");
+  expect(button("Update my schedule").disabled).toBe(false);
+});
+
 test("reconnecting an enabled personal schedule can include eligible queued costs", async () => {
   const reconnect = { ...preferences, identity_changed: true, queued_before_enablement: 1, queued_for_review: 2 };
   mockApi.get.mockResolvedValue({ data: reconnect });

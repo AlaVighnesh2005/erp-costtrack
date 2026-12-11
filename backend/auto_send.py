@@ -6,7 +6,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
-from sqlalchemy import DateTime, cast, func, or_, select, update
+from sqlalchemy import DateTime, cast, false, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 
 from backend.core import ACTIVE, IN_ENV, audit, db, new_id, require_role, service_credentials, tables
@@ -163,14 +163,18 @@ async def get_project_schedule(project: str, member=Depends(require_role(*FINANC
 async def project_work(project, user_id):
     entry, cost = tables.transactions, tables.cost_transactions
     origin = configured_oracle_origin()
-    destination = cost.c.oracle_target_origin == origin if sender_mode() == PERSONAL_MODE else destination_scope(origin)
+    if sender_mode() == PERSONAL_MODE:
+        destination = cost.c.oracle_target_origin == origin if origin else false()
+    else:
+        destination = destination_scope(origin)
     own = (entry.c.project_number == project, entry.c.submitted_by_id == user_id, entry.c.sample.is_distinct_from(True))
+    queued = (entry.c.status == "approved", *claimable_cost_conditions(cost, "queued"))
     draft = select(func.json_build_object("id", entry.c.id, "type", entry.c.type, "weekly_entry_id", entry.c.weekly_entry_id)
         ).where(*own, entry.c.status.in_(("draft", "rejected"))).order_by(entry.c.date.desc(), entry.c.id
         ).limit(1).correlate(None).scalar_subquery()
     return await db.one(select(
-        func.count(cost.c.id).filter(entry.c.status == "approved", *claimable_cost_conditions(cost, "queued"),
-            destination).label("queued"),
+        func.count(cost.c.id).filter(*queued, destination).label("queued"),
+        func.count(cost.c.id).filter(*queued, destination.is_not(True)).label("needs_destination_review"),
         func.count(func.distinct(entry.c.id)).filter(entry.c.status.in_(
             ("pending_step1", "pending_step2", "pending_special"))).label("in_review"),
         func.count(cost.c.id).filter(cost.c.status == "error").label("needs_attention"),

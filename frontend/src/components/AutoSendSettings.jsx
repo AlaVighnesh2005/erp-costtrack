@@ -56,17 +56,22 @@ function ProjectWorkStatus({ project, work }) {
   const { can } = useApp();
   if (!work) return null;
   const draft = work.draft;
+  const destinationReview = work.needs_destination_review || 0;
   const destination = { project_number: project };
   const draftArea = ENTRY_LINKS.find(([key]) => key === draft?.type);
   return <div className="space-y-2 rounded-md border px-3 py-2 text-sm">
     {work.queued > 0 ? <p className="font-medium">{work.queued} of your approved cost {work.queued === 1 ? "line is" : "lines are"} queued for Oracle.</p>
-      : <p className="font-medium">You have no approved costs ready to send for this project.</p>}
+      : !destinationReview && <p className="font-medium">There are no approved costs ready for your schedule on this project.</p>}
+    {destinationReview > 0 && <p className="text-warning">
+      {destinationReview} of your approved cost lines {destinationReview === 1 ? "needs" : "need"} Oracle destination verification before automatic sending.
+      {" "}Review {destinationReview === 1 ? "it" : "them"} under Cost transactions.
+    </p>}
     {work.in_review > 0 && <p className="text-muted-foreground">{work.in_review} {work.in_review === 1 ? "entry is" : "entries are"} awaiting final approval.
       {can?.("approvals") && <> <a className="text-link underline" href="/approvals">Open Approvals</a></>}</p>}
     {work.needs_attention > 0 && <p className="text-muted-foreground">{work.needs_attention} Oracle cost {work.needs_attention === 1 ? "line needs" : "lines need"} attention.
       {" "}<a className="text-link underline" href="/erp?status=error#cost-transactions">Review cost transactions</a></p>}
     {work.received > 0 && <p className="text-muted-foreground">{work.received} cost {work.received === 1 ? "line has" : "lines have"} already reached Oracle.</p>}
-    {work.queued === 0 && work.in_review === 0 && <div className="flex flex-wrap gap-x-4 gap-y-1">
+    {work.queued === 0 && work.in_review === 0 && !destinationReview && <div className="flex flex-wrap gap-x-4 gap-y-1">
       {draftArea && can?.(draft.type) ? <a className="text-link underline" href={selectionLink("/" + draft.type, destination,
         draft.weekly_entry_id ? { resume_week: draft.weekly_entry_id } : { resume_entry: draft.id })}>Continue in {draftArea[1]}</a>
         : ENTRY_LINKS.filter(([key]) => can?.(key)).map(([key, label]) =>
@@ -100,7 +105,7 @@ function ScheduleFields({ form, setForm, preferred, disabled, timeLabel = "Send 
   </div>;
 }
 
-function BacklogChoice({ saved, checked, onChange, disabled }) {
+function BacklogChoice({ saved, checked, onChange, disabled, destinationReviewShown }) {
   if (!saved || (saved.enabled && !saved.identity_changed)) return null;
   return <div className="space-y-2">
     {saved.queued_before_enablement > 0 && <label className="flex items-center gap-2 text-sm">
@@ -108,7 +113,7 @@ function BacklogChoice({ saved, checked, onChange, disabled }) {
         onChange={(event) => onChange(event.target.checked)} />
       Include my {saved.queued_before_enablement} already-approved cost lines for this Oracle connection
     </label>}
-    {saved.queued_for_review > 0 && <p className="text-sm text-muted-foreground">
+    {!destinationReviewShown && saved.queued_for_review > 0 && <p className="text-sm text-muted-foreground">
       {saved.queued_for_review} queued cost {saved.queued_for_review === 1 ? "line needs" : "lines need"} a Cost Controller to verify the Oracle destination before sending.
     </p>}
   </div>;
@@ -226,6 +231,7 @@ function BatchProjectSchedules({ options, initialProject, browserZone, onClose, 
               <ResumeProjectChoice saved={saved} checked={form.resume_project} disabled={!!pending}
                 onChange={(resume_project) => change({ ...form, resume_project })} />
               <BacklogChoice saved={saved.personal} checked={form.include_existing} disabled={!!pending}
+                destinationReviewShown={saved.work?.needs_destination_review === saved.personal?.queued_for_review}
                 onChange={(include_existing) => change({ ...form, include_existing })} />
               {saved.worker_state !== "ready" && <p className="text-sm text-warning">{workerMessages[saved.worker_state]}
                 {" "}<button type="button" className="underline" onClick={() => loadProject(project)}>Refresh</button></p>}
@@ -486,6 +492,7 @@ export function ProjectAutoSend({ projects, initialProject = "" }) {
       {personal?.connection_needed && <p className="text-sm text-warning">Your Oracle sending connection needs renewal.</p>}
       {personal?.identity_changed && <p className="text-sm text-muted-foreground">The Oracle connection changed. Save your schedule again using your Oracle sign-in.</p>}
       {(!projectPaused || myForm.resume_project) && <BacklogChoice saved={personal} checked={myForm.include_existing} disabled={!!pending}
+        destinationReviewShown={saved.work?.needs_destination_review === personal?.queued_for_review}
         onChange={(include_existing) => setMyDraft({ ...myForm, include_existing })} />}
       <SendingConnection mode={saved.auth_mode} schedule={personal} />
       <p role="status" className="text-xs text-muted-foreground">{saved.worker_state === "ready"
