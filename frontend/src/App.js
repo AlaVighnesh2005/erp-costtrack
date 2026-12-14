@@ -178,7 +178,6 @@ function AppRoutes() {
   const [oracleLogin, setOracleLogin] = useState(restoreOracleLogin);
   const signInPage = pathname.startsWith("/sign-in");
   const signUpPage = pathname.startsWith("/sign-up");
-  const fusionLaunchPage = pathname.startsWith("/fusion-launch");
   useEffect(() => {
     const label = signInPage ? "Sign in" : signUpPage ? "Sign up" : pageLabel(pathname);
     document.title = `${label} | CostBridge`;
@@ -199,7 +198,7 @@ function AppRoutes() {
   };
 
   return (
-      <ClerkAuthProvider bypass={!!oracleLogin || fusionLaunchPage || (!showClerk && signInPage)}
+      <ClerkAuthProvider bypass={!!oracleLogin || (!showClerk && signInPage)}
         onBackToOracle={showOracleSignIn} signInPage={signInPage}>
         <Routes>
           <Route path="/fusion-launch" element={
