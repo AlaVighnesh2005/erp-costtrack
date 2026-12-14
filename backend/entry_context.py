@@ -15,7 +15,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response
 import httpx
 from sqlalchemy import and_, case, select, update, delete, or_, func, literal, exists, null
 from sqlalchemy.dialects.postgresql import insert as pg_insert, JSONB
-from backend.core import ACTIVE, db, tables, new_id, now_iso, oracle_creds, require_role
+from backend.core import ACTIVE, db, delegated_oracle_adapter, tables, new_id, now_iso, oracle_creds, require_role
 from backend.database import roster_revisions
 from backend.erp import get_adapter, _oracle_bool, _iso_date
 from backend.engine import DEFAULT_SETTINGS
@@ -38,6 +38,8 @@ CAPTURE = {"labor": {"admin", "foreman", "project_manager"}, "equipment": {"admi
 
 
 def adapter_for(member, optional=False, credentials=None):
+    if member.get("_oidc_issuer"):
+        return delegated_oracle_adapter(member)
     try:
         user, password = credentials or oracle_creds(member)
     except HTTPException:

@@ -1,21 +1,45 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import axios from "axios";
 import { API, errMsg, startOracleSession } from "@/lib/api";
 import { toast } from "sonner";
 import { AlertCircle, Loader2, LogIn } from "lucide-react";
 import { Button } from "@/components/ui/button";
 
-export default function OracleSignIn({ onLoginSuccess, onSwitchToClerk }) {
+export default function OracleSignIn({ onLoginSuccess, onSwitchToClerk, ssoFailed }) {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const [config, setConfig] = useState(null);
+  const [configFailed, setConfigFailed] = useState(false);
+  const [configRequest, setConfigRequest] = useState(0);
   const signingIn = useRef(false);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    axios.get(`${API}/auth/oracle-sso/config`, { signal: controller.signal, timeout: 15000 })
+      .then(({ data }) => {
+        if (typeof data?.password !== "boolean" || typeof data?.oracle_sso !== "boolean") {
+          throw new Error("Invalid sign-in settings");
+        }
+        if (!controller.signal.aborted) setConfig(data);
+      })
+      .catch((requestError) => {
+        if (controller.signal.aborted) return;
+        if (requestError.response?.status === 404) {
+          // Older deployments support password sign-in without the SSO settings endpoint.
+          setConfig({ password: true, oracle_sso: false });
+          return;
+        }
+        setConfigFailed(true);
+      });
+    return () => controller.abort();
+  }, [configRequest]);
 
   const handleSubmit = async (e) => {
     if (e) e.preventDefault();
-    if (signingIn.current) return;
+    if (signingIn.current || !config?.password) return;
     if (!username.trim() || !password.trim()) {
       setError("Please enter your Oracle username and password.");
       return;
@@ -66,8 +90,26 @@ export default function OracleSignIn({ onLoginSuccess, onSwitchToClerk }) {
           <span>{error}</span>
         </div>
       )}
-
-      <form onSubmit={handleSubmit} aria-busy={loading} className="space-y-4">
+      {ssoFailed && (
+        <p role="alert" className="cb-sign-in-error rounded-md p-3 text-sm">
+          CostBridge couldn’t verify your Oracle sign-in. Try again, or contact your administrator if the problem continues.
+        </p>
+      )}
+      {config?.oracle_sso && (
+        <Button asChild className="cb-sign-in-submit h-12 w-full text-base font-bold">
+          <a href={`${API}/auth/oracle-sso/start`}><LogIn aria-hidden="true" /> Continue with Oracle Fusion</a>
+        </Button>
+      )}
+      {!config && (configFailed ? (
+        <div role="alert" className="space-y-2">
+          <p>CostBridge couldn’t load sign-in options.</p>
+          <Button type="button" variant="outline" onClick={() => {
+            setConfigFailed(false);
+            setConfigRequest((request) => request + 1);
+          }}>Retry</Button>
+        </div>
+      ) : <p role="status">Loading sign-in options…</p>)}
+      {config?.password && <form onSubmit={handleSubmit} aria-busy={loading} className="space-y-4">
         <div className="cb-sign-in-field">
           <label htmlFor="oracle-username">Oracle username</label>
           <input
@@ -105,7 +147,7 @@ export default function OracleSignIn({ onLoginSuccess, onSwitchToClerk }) {
           {loading ? <Loader2 className="motion-safe:animate-spin" aria-hidden="true" /> : <LogIn aria-hidden="true" />}
           {loading ? "Verifying with Oracle…" : "Sign in"}
         </Button>
-      </form>
+      </form>}
 
       {onSwitchToClerk && (
         <div className="cb-sign-in-footer pt-3 text-center">

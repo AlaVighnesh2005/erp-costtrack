@@ -182,9 +182,9 @@ class OracleFusionAdapter:
     name = "Oracle Fusion PPM"
 
     def __init__(self, base: str, user: str, password: str = "", *, bearer_token: str | None = None,
-                 trust_env: bool = True):
+                 request_auth: httpx.Auth | None = None, trust_env: bool = True):
         self.base = "".join(base.split()).rstrip("/")
-        self.auth = OracleBearerAuth(bearer_token) if bearer_token else (user.strip(), password)
+        self.auth = request_auth or (OracleBearerAuth(bearer_token) if bearer_token else (user.strip(), password))
         self.trust_env = trust_env
         self._session = ContextVar("oracle_http_session", default=None)
 

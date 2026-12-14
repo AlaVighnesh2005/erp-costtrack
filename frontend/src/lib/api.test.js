@@ -1,5 +1,5 @@
 import axios from "axios";
-import { API, clearOracleSession, createApiClient, ORACLE_LOGIN_KEY, resolveApiBase, restoreOracleLogin, signOutOracle, startOracleSession } from "./api";
+import { API, clearOracleSession, createApiClient, oracleSsoMember, ORACLE_LOGIN_KEY, resolveApiBase, restoreOracleLogin, signOutOracle, startOracleSession } from "./api";
 
 jest.mock("sonner", () => ({ toast: { error: jest.fn() } }));
 const LEGACY_KEY = "cb_oracle_session";
@@ -30,6 +30,26 @@ test("local API uses the browser's hostname so session cookies remain same-site"
   expect(resolveApiBase("http://127.0.0.1:8001", "localhost")).toBe("http://localhost:8001/api");
   expect(resolveApiBase("http://localhost:8001/", "127.0.0.1")).toBe("http://127.0.0.1:8001/api");
   expect(resolveApiBase("https://api.example.com", "localhost")).toBe("https://api.example.com/api");
+  expect(resolveApiBase("/")).toBe("/api");
+});
+
+test("Oracle SSO checks the new cookie before replacing a previous login marker", async () => {
+  const previous = startOracleSession("old-csrf");
+  adapter.mockImplementation(async (config) => ok(config, { ...member, oracle_sso: true }));
+  const confirmed = await oracleSsoMember();
+  expect(adapter.mock.calls[0][0]).toMatchObject({ url: `${API}/me`, withCredentials: true });
+  expect(adapter.mock.calls[0][0].headers.get("Authorization")).toBeUndefined();
+  expect(marker()).toBe(previous);
+  startOracleSession(confirmed.csrf_token);
+  expect(marker()).not.toBe(previous);
+  await client().post("/auth/logout");
+  expect(adapter.mock.calls[1][0].headers.get("X-CSRF-Token")).toBe(member.csrf_token);
+});
+
+test("a completed-SSO URL cannot promote a password session to a verified SSO session", async () => {
+  adapter.mockImplementation(async (config) => ok(config, member));
+  await expect(oracleSsoMember()).rejects.toThrow("could not be verified");
+  expect(marker()).toBeNull();
 });
 
 test("the browser uses the Oracle cookie and ignores a returned bearer token", async () => {

@@ -116,6 +116,32 @@ def test_push_uses_live_roster_before_sending_an_approved_labor_cost(local_clien
     local_client.portal.call(check)
 
 
+def test_delegated_sign_in_ending_before_oracle_post_leaves_cost_queued(local_client, push_case, monkeypatch):
+    class Adapter:
+        def __init__(self):
+            self.name = "Oracle Fusion QA"
+
+        async def push_cost(self, payload):
+            # Simulate HTTP authentication refusing to send after the dispatch record is committed.
+            from backend.erp import _send_owner
+            _, record_dispatch, _ = _send_owner.get()
+            await record_dispatch({"ExpenditureBatch": "BATCH-QA"}, False)
+            raise server.OracleDelegationEnded()
+
+    monkeypatch.setattr(server, "delegated_oracle_adapter", lambda member: Adapter())
+
+    async def check():
+        background = BackgroundTasks()
+        await server.erp_push(background, {"name": "Tester", "role": "admin",
+                                           "_oidc_issuer": "https://test.invalid", "oracle_user": "qa.sender"})
+        await background()
+        line = await db.one(select(tables.cost_transactions).where(tables.cost_transactions.c.id == push_case["cost_id"]))
+        assert line["status"] == "queued" and line["send_started_at"] is None
+        assert line["response"]["proven_unsent"] is True
+
+    local_client.portal.call(check)
+
+
 def test_legacy_missing_rate_cost_is_not_sent_or_repriced(local_client, push_case, monkeypatch):
     class Adapter:
         async def push_cost(self, payload):

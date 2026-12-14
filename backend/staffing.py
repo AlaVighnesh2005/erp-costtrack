@@ -62,9 +62,9 @@ class ResolveAssignmentIn(AssignmentIn):
 async def oracle_staffing(member):
     user = (member.get("oracle_user") or "").strip()
     secret = member.get("_oracle_secret")
-    if member.get("auth") != "oracle" or not user or secret is None or not secret.reveal():
+    if member.get("auth") != "oracle" or not user or not (member.get("_oidc_issuer") or (secret and secret.reveal())):
         raise HTTPException(403, "Sign in with your own Oracle account to use employee staffing.")
-    adapter = ec.adapter_for(member, credentials=(user, secret.reveal()))
+    adapter = ec.adapter_for(member, credentials=(user, secret.reveal()) if secret else None)
     try:
         async with ec.oracle_session(adapter):
             yield adapter

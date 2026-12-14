@@ -60,7 +60,8 @@ def _keys() -> dict[str, bytes]:
     def derive(label: bytes) -> bytes:
         return HKDF(algorithm=hashes.SHA256(), length=32, salt=None, info=b"costbridge/" + label).derive(master)
     return {"jwt": derive(b"jwt-hs256"), "csrf": derive(b"csrf"), "aes": derive(b"credential-aes256gcm"),
-            "scheduled": derive(b"scheduled-credential-aes256gcm")}
+            "scheduled": derive(b"scheduled-credential-aes256gcm"),
+            "oidc": derive(b"oracle-oidc-aes256gcm")}
 
 
 def validate_config() -> None:

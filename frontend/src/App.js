@@ -6,7 +6,7 @@ import ClerkAuthProvider from "@/components/auth/ClerkAuthProvider";
 import OracleSignIn from "@/components/auth/OracleSignIn";
 import SignInPanel from "@/components/auth/SignInPanel";
 import { AppProvider, isEntryPath, isLightWorkspace, useApp } from "@/context/AppContext";
-import { clearOracleSession, errMsg, ORACLE_LOGIN_KEY, restoreOracleLogin } from "@/lib/api";
+import { clearOracleSession, errMsg, oracleSsoMember, ORACLE_LOGIN_KEY, restoreOracleLogin, startOracleSession } from "@/lib/api";
 import Layout, { pageLabel, pagePermission } from "@/components/Layout";
 import { LoadingPanel, PageLoading, WorkspaceOpening } from "@/components/LoadingState";
 import { Button } from "@/components/ui/button";
@@ -122,11 +122,30 @@ const Protected = () => {
 
 function AppRoutes() {
   const navigate = useNavigate();
-  const { pathname } = useLocation();
+  const { pathname, search } = useLocation();
   const [showClerk, setShowClerk] = useState(false);
-  const [oracleLogin, setOracleLogin] = useState(restoreOracleLogin);
+  const [clerkSignedIn, setClerkSignedIn] = useState(false);
+  const ssoResult = new URLSearchParams(search).get("oracle-sso");
+  const completingSso = pathname === "/my-work" && ssoResult === "complete";
+  const [oracleLogin, setOracleLogin] = useState(() => completingSso ? null : restoreOracleLogin());
   const signInPage = pathname.startsWith("/sign-in");
   const signUpPage = pathname.startsWith("/sign-up");
+  useEffect(() => {
+    if (!completingSso) return undefined;
+    const controller = new AbortController();
+    oracleSsoMember(controller.signal).then((member) => {
+      if (controller.signal.aborted) return;
+      restoreOracleLogin(); // Remove obsolete browser tokens before rotating the UI marker.
+      setOracleLogin(startOracleSession(member.csrf_token));
+      navigate("/my-work", { replace: true });
+    }).catch(() => {
+      if (controller.signal.aborted) return;
+      clearOracleSession();
+      setOracleLogin(null);
+      navigate("/sign-in?oracle-sso=failed", { replace: true });
+    });
+    return () => controller.abort();
+  }, [completingSso, navigate]);
   useEffect(() => {
     const label = signInPage ? "Sign in" : signUpPage ? "Sign up" : pageLabel(pathname);
     document.title = `${label} | CostBridge`;
@@ -145,10 +164,25 @@ function AppRoutes() {
     setShowClerk(false);
     navigate("/sign-in", { replace: true });
   };
+  const restoringClerk = !oracleLogin && !completingSso && !showClerk && !signInPage && !signUpPage && !clerkSignedIn;
+  const oracleForm = <OracleSignIn
+    ssoFailed={ssoResult === "failed"}
+    onLoginSuccess={(login) => {
+      setOracleLogin(login);
+      navigate("/my-work", { replace: true });
+    }}
+    onSwitchToClerk={() => {
+      setShowClerk(true);
+      if (!signInPage) navigate("/sign-in", { replace: true });
+    }}
+  />;
 
   return (
-      <ClerkAuthProvider bypass={!!oracleLogin || (!showClerk && signInPage)}
-        onBackToOracle={showOracleSignIn} signInPage={signInPage}>
+    <>
+      {restoringClerk && <AuthShell signIn>{oracleForm}</AuthShell>}
+      <ClerkAuthProvider bypass={!!oracleLogin || completingSso || (!showClerk && signInPage)}
+        onBackToOracle={showOracleSignIn} signInPage={signInPage}
+        restoring={restoringClerk} onSessionChange={setClerkSignedIn}>
         <Routes>
           <Route path="/sign-in/*" element={
             <AuthShell signIn>
@@ -164,20 +198,12 @@ function AppRoutes() {
                     </Button>
                   </div>
                 </div>
-              ) : (
-                <OracleSignIn
-                  onLoginSuccess={(login) => {
-                    setOracleLogin(login);
-                    navigate("/my-work", { replace: true });
-                  }}
-                  onSwitchToClerk={() => setShowClerk(true)}
-                />
-              )}
+              ) : oracleForm}
             </AuthShell>
           } />
           <Route path="/sign-up/*" element={<AuthShell><SignUp routing="path" path="/sign-up" signInUrl="/sign-in" forceRedirectUrl="/my-work" /></AuthShell>} />
           <Route path="/*" element={
-            oracleLogin ? (
+            completingSso ? <WorkspaceOpening message="Verifying your Oracle sign-in…" /> : oracleLogin ? (
               <AppProvider><Protected /></AppProvider>
             ) : (
               <>
@@ -187,8 +213,9 @@ function AppRoutes() {
             )
           } />
         </Routes>
-        <Toaster theme="light" richColors position="top-right" />
       </ClerkAuthProvider>
+      <Toaster theme="light" richColors position="top-right" />
+    </>
   );
 }
 

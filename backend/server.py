@@ -31,6 +31,8 @@ from backend.delivery_jobs import keep_batch_alive, new_claim, owns_batch, recov
 from backend.oracle_policy import team_eligibility
 from backend.oracle_data import unique_records, sync_issue
 from backend.oracle_scheduled_auth import configured_oracle_origin, sender_mode
+from backend.core import OracleDelegationEnded, delegated_oracle_adapter, oracle_password_login_enabled
+from backend.oracle_sso import router as oracle_sso_router
 from backend.scheduled_credentials import PERSONAL_MODE, opted_in, revoke_connection, save_connection
 from backend.weekly_entries import (
     EDITABLE, check_week_scope, entry_conflicts, entry_scope, get_week, lock_entry_scope,
@@ -295,6 +297,8 @@ async def _oracle_verify(username: str, password: str) -> dict:
 
 @api.post("/auth/oracle-login")
 async def oracle_login(body: OracleLoginIn, request: Request, response: Response):
+    if not oracle_password_login_enabled():
+        raise HTTPException(404, "Use Oracle single sign-on for this CostBridge site.")
     username = body.username.strip()
     password = body.password                      # never strip/alter a password
     if not at.USERNAME_RE.match(username) or not password:
@@ -354,12 +358,19 @@ async def logout(response: Response, member: dict = Depends(current_member)):
     return {"ok": True}
 
 
+def _oracle_directory_adapter(member):
+    from backend import entry_context as ec
+
+    credentials = None if member.get("_oidc_issuer") else oracle_creds(member)
+    return ec.adapter_for(member, credentials=credentials)
+
+
 @api.get("/oracle/my-projects")
 @api.get("/oracle/projects")
 async def get_my_oracle_projects(member: dict = Depends(current_member)):
     from backend import entry_context as ec
     try:
-        rows = await ec.live_projects(ec.adapter_for(member, credentials=oracle_creds(member)))
+        rows = await ec.live_projects(_oracle_directory_adapter(member))
         return [{**row, "assigned_to_me": False} for row in rows]
     except Exception as error:
         raise ec.public_failure(error) from error
@@ -369,7 +380,7 @@ async def get_my_oracle_projects(member: dict = Depends(current_member)):
 async def get_project_tasks(project_number: str, member: dict = Depends(current_member)):
     from backend import entry_context as ec
     try:
-        adapter = ec.adapter_for(member, credentials=oracle_creds(member))
+        adapter = _oracle_directory_adapter(member)
         project = await db.one(select(tables.projects).where(tables.projects.c.number == project_number))
         if not project or not project.get("erp_id"):
             raise HTTPException(404, "Refresh Projects before loading tasks.")
@@ -385,7 +396,7 @@ async def get_project_tasks(project_number: str, member: dict = Depends(current_
 async def get_project_team(project_number: str, member: dict = Depends(current_member)):
     from backend import entry_context as ec
     try:
-        adapter = ec.adapter_for(member, credentials=oracle_creds(member))
+        adapter = _oracle_directory_adapter(member)
         project = await db.one(select(tables.projects).where(tables.projects.c.number == project_number))
         if not project or not project.get("erp_id"):
             raise HTTPException(404, "Refresh Projects before loading the team.")
@@ -2130,6 +2141,13 @@ class SyncIn(BaseModel):
     entities: list[Literal["projects", "tasks", "employees", "project_team_members", "items", "budgets"]]
 
 
+def oracle_connection(member):
+    if member.get("_oidc_issuer"):
+        return member["oracle_user"], delegated_oracle_adapter(member)
+    user, password = oracle_creds(member)
+    return user, get_adapter(user=user, password=password)
+
+
 KEYS = {
     "projects": ("projects", ["number"]),
     "tasks": ("tasks", ["project_number", "number"]),
@@ -2143,12 +2161,13 @@ KEYS = {
 @api.post("/erp/sync")
 async def erp_sync(body: SyncIn, background_tasks: BackgroundTasks, member: dict = Depends(require_role("admin"))):
     try:
-        user, password = oracle_creds(member)
+        _, a = oracle_connection(member)
+    except OracleDelegationEnded:
+        raise
     except HTTPException:
         if get_adapter() is None:
             raise HTTPException(400, "Oracle connection is not configured")
         raise HTTPException(400, "Sign in with an authorized Oracle account before syncing master data.")
-    a = get_adapter(user=user, password=password)
     if not a:
         raise HTTPException(400, "Oracle connection is not configured")
     await recover_expired_batches(database=db)
@@ -2317,10 +2336,11 @@ async def preview_cost_push(project_number: str | None = None, through_date: dat
 @api.post("/erp/push-oracle", status_code=202)
 async def erp_push(background_tasks: BackgroundTasks, member: dict = Depends(require_role(*ERP_ROLES)), body: Optional[PushCostsIn] = None):
     try:
-        username, password = oracle_creds(member)
+        username, adapter = oracle_connection(member)
+    except OracleDelegationEnded:
+        raise
     except HTTPException:
         raise HTTPException(400, "Oracle connection is not configured: sign in with an Oracle account (or set ORACLE_SERVICE_USER / ORACLE_SERVICE_PASSWORD)")
-    adapter = get_adapter(user=username, password=password)
     if not adapter:
         raise HTTPException(400, "Oracle connection is not configured")
     selected_status = "error" if body and body.retry_errors else "queued"
@@ -2526,7 +2546,7 @@ async def _process_push(adapter, pending: list[dict], batch: dict, member: dict,
                                 "parsed_issue": {"code": "ORACLE_SCHEDULE_AUTH", "title": "Automatic sending needs Oracle access",
                                     "message": "The scheduling account could not access this Oracle project. Ask your Oracle administrator to check its access and the CostBridge OAuth setup.",
                                     "owner": "Admin", "action": "review"}}
-            except ScheduledSendPaused:
+            except (ScheduledSendPaused, OracleDelegationEnded):
                 response = {"ok": False, "paused": True, "proven_unsent": True}
             except HTTPException as error:
                 detail = error.detail if isinstance(error.detail, dict) else {"message": str(error.detail)}
@@ -2645,8 +2665,7 @@ class CheckCostsIn(BaseModel):
 async def check_oracle_costs(background_tasks: BackgroundTasks,
                             member: dict = Depends(require_role(*ERP_ROLES)), body: Optional[CheckCostsIn] = None):
     """Check Oracle only. This action never creates, edits, deletes or retries a cost."""
-    user, password = oracle_creds(member)
-    adapter = get_adapter(user=user, password=password)
+    _, adapter = oracle_connection(member)
     if not adapter or not callable(getattr(adapter, "check_cost", None)):
         raise HTTPException(400, "Oracle status checking is not configured for this connection.")
     await recover_expired_batches(database=db)
@@ -2735,9 +2754,10 @@ async def release_cost_hold(cost_id: str, body: ReleaseCostHoldIn, member: dict 
     evidence = body.evidence.strip()
     if len(evidence) < 20 or row["ref"] not in evidence:
         raise HTTPException(422, "Include the CostBridge reference and the Oracle support or project owner confirmation in your evidence.")
-    user, password = oracle_creds(member)
-    adapter = get_adapter(user=user, password=password) if user else None
+    user, adapter = oracle_connection(member)
     if oracle_sender(adapter, user) != row["send_account"]:
+        if member.get("_oidc_issuer"):
+            raise HTTPException(409, "Recheck with the same Oracle account that sent the cost before clearing its hold.")
         credentials = service_credentials()
         if credentials is not None:
             user, password = credentials[0], credentials[1].reveal()
@@ -2996,8 +3016,7 @@ async def save_resource_mapping(body: ResourceMappingIn, member: dict = Depends(
 async def oracle_inventory_items(number: str, member: dict = Depends(require_role(*ERP_ROLES))):
     if not number.strip() or len(number) > 300:
         raise HTTPException(422, "Enter an exact Oracle inventory item number")
-    user, password = oracle_creds(member)
-    adapter = get_adapter(user=user, password=password)
+    _, adapter = oracle_connection(member)
     if not adapter:
         raise HTTPException(400, "Oracle connection is not configured")
     return await adapter._get_all("fscmRestApi", "itemsV2", {
@@ -3154,6 +3173,7 @@ def _erp_cost_view(row: dict) -> dict:
 
 
 app.include_router(api)
+app.include_router(oracle_sso_router)
 from backend.entry_context import router as entry_router
 app.include_router(entry_router)
 from backend.staffing import router as staffing_router

@@ -4,17 +4,21 @@ import { ClerkProvider, useAuth } from "@clerk/react";
 import { WorkspaceOpening } from "@/components/LoadingState";
 import { Button } from "@/components/ui/button";
 import { ApiTokenContext } from "@/context/ApiTokenContext";
+import { API } from "@/lib/api";
 
 const appearance = { variables: { colorPrimary: "#5f222d", borderRadius: "0.5rem", fontFamily: '"Source Sans 3", "Segoe UI", sans-serif' } };
 
-const BACKEND_URL = process.env.REACT_APP_BACKEND_URL || "http://127.0.0.1:8001";
-
-function TokenBridge({ children, fallback }) {
-  const { getToken, isLoaded } = useAuth();
+function TokenBridge({ children, fallback, restoring, onSessionChange }) {
+  const { getToken, isLoaded, isSignedIn } = useAuth();
+  useEffect(() => {
+    if (isLoaded) onSessionChange?.(isSignedIn === true);
+  }, [isLoaded, isSignedIn, onSessionChange]);
+  if (restoring) return null;
   return <ApiTokenContext.Provider value={getToken}>{isLoaded === false ? fallback : children}</ApiTokenContext.Provider>;
 }
 
-export default function ClerkAuthProvider({ children, bypass = false, onBackToOracle, signInPage = false }) {
+export default function ClerkAuthProvider({ children, bypass = false, onBackToOracle, signInPage = false,
+  restoring = false, onSessionChange }) {
   const navigate = useNavigate();
   const [config, setConfig] = useState(null);
   const [unavailable, setUnavailable] = useState(false);
@@ -28,7 +32,7 @@ export default function ClerkAuthProvider({ children, bypass = false, onBackToOr
       request = new AbortController();
       const deadline = setTimeout(() => request.abort(), 5000);
       try {
-        const response = await fetch(`${BACKEND_URL}/api/clerk/config`, { signal: request.signal });
+        const response = await fetch(`${API}/clerk/config`, { signal: request.signal });
         if (!response.ok) throw new Error("Clerk configuration request failed");
         const cfg = await response.json();
         if (cancelled) return;
@@ -53,6 +57,7 @@ export default function ClerkAuthProvider({ children, bypass = false, onBackToOr
   }, [bypass]);
 
   if (bypass) return children;
+  if (restoring && !config) return null;
   const back = onBackToOracle && <Button type="button" variant="outline" onClick={onBackToOracle}>Back to Oracle Fusion sign-in</Button>;
   const opening = <WorkspaceOpening message="Opening email sign-in…" action={back} focus signInPage={signInPage} />;
   if (unavailable) {
@@ -73,7 +78,7 @@ export default function ClerkAuthProvider({ children, bypass = false, onBackToOr
       signUpFallbackRedirectUrl="/"
       afterSignOutUrl="/"
     >
-      <TokenBridge fallback={opening}>{children}</TokenBridge>
+      <TokenBridge fallback={opening} restoring={restoring} onSessionChange={onSessionChange}>{children}</TokenBridge>
     </ClerkProvider>
   );
 }

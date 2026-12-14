@@ -4,6 +4,7 @@ import { toast } from "sonner";
 import { ApiTokenContext } from "@/context/ApiTokenContext";
 
 export function resolveApiBase(backendUrl, browserHostname = window.location.hostname) {
+  if (backendUrl === "/") return "/api";
   const url = new URL(backendUrl);
   const loopback = new Set(["localhost", "127.0.0.1"]);
   // Keep local cookies same-site: localhost and 127.0.0.1 are different sites.
@@ -51,6 +52,14 @@ export function restoreOracleLogin() {
   try { sessionStorage.removeItem("cb_csrf"); } catch {}
   // An upgraded browser can bootstrap against its existing HttpOnly cookie.
   return readOracleLogin() || (legacy ? startOracleSession() : null);
+}
+
+export async function oracleSsoMember(signal) {
+  const { data } = await axios.get(`${API}/me`, { withCredentials: true, signal, timeout: 20000 });
+  if (data?.auth !== "oracle" || data.oracle_sso !== true || !data.csrf_token) {
+    throw new Error("Oracle single sign-on could not be verified.");
+  }
+  return data;
 }
 
 function rememberOracleCsrf(login, member) {

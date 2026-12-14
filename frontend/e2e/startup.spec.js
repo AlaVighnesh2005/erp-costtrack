@@ -1,5 +1,38 @@
 const { test, expect } = require("@playwright/test");
 
+test("the website root keeps Oracle sign-in usable while email sign-in is checked", async ({ page }) => {
+  let release;
+  const held = new Promise(resolve => { release = resolve; });
+  await page.route("**/api/clerk/config", async route => {
+    await held;
+    await route.fulfill({ json: { enabled: false } });
+  });
+  const emailConfig = page.waitForResponse("**/api/clerk/config");
+  const username = page.getByLabel("Oracle username");
+  try {
+    await page.goto("/", { waitUntil: "domcontentloaded" });
+    await expect(username).toBeVisible();
+    await expect(page.getByText("Opening email sign-in…")).toHaveCount(0);
+    await username.fill("qa.foreman");
+  } finally {
+    release();
+  }
+  await emailConfig;
+  await expect(username).toHaveValue("qa.foreman");
+  await page.getByLabel("Oracle password").fill("qa-only");
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "My work", exact: true })).toBeVisible();
+});
+
+test("direct Oracle sign-in works while the backend is still on the previous version", async ({ page }) => {
+  await page.route("**/api/auth/oracle-sso/config", route => route.fulfill({ status: 404, json: { detail: "Not Found" } }));
+  await page.goto("/sign-in");
+  await page.getByLabel("Oracle username").fill("qa.foreman");
+  await page.getByLabel("Oracle password").fill("qa-only");
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "My work", exact: true })).toBeVisible();
+});
+
 test("entry startup avoids the global catalog and other pages wait for the full data they require", async ({ page }) => {
   test.setTimeout(300000);
   const calls = [];

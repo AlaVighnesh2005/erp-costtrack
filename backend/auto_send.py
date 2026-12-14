@@ -290,6 +290,8 @@ async def preference_view(project, user_id):
 async def verify_schedule_access(project, member):
     from backend.entry_context import _verified_project, adapter_for, oracle_session, public_failure
 
+    if member.get("_oidc_issuer"):
+        raise HTTPException(409, "This Oracle sign-in covers your current session. Automatic sending needs a separately configured sending connection.")
     personal = member.get("auth") == "oracle"
     mode = sender_mode()
     origin = configured_oracle_origin()

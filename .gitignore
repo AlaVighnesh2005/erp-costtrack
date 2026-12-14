@@ -40,6 +40,9 @@ next-env.d.ts
 build/
 dist/
 
+# Local recordings and handoff files for the CostBridge demo
+/docs/demo/
+
 # Environment files (comprehensive coverage)
 .env
 .env.*

@@ -73,11 +73,19 @@ Table("rate_cards", metadata, identity(), Column("resource_type", Text, nullable
 Table("users", metadata, Column("user_id", Text, primary_key=True), Column("role", Text),
       Column("email", Text), Column("name", Text), Column("env", Text), Column("created_at", Text))
 
-# Server-side login sessions. The Oracle password is stored only AES-256-GCM encrypted (see auth_tokens.py).
+# Oracle passwords and delegated access tokens are encrypted on the server.
 Table("sessions", metadata, Column("sid", Text, primary_key=True), Column("user_id", Text, nullable=False),
       Column("oracle_user", Text), Column("oracle_origin", Text), Column("enc_cred", Text), Column("created_at", Text, nullable=False),
       Column("last_seen", Text), Column("expires_at", Text, nullable=False), Column("revoked_at", Text),
-      Column("ip", Text), Column("user_agent", Text))
+      Column("ip", Text), Column("user_agent", Text), Column("oidc_issuer", Text))
+Table("oracle_sso_accounts", metadata, Column("issuer", Text, primary_key=True),
+      Column("subject", Text, primary_key=True), Column("fusion_origin", Text, primary_key=True),
+      Column("directory_user_id", Text, nullable=False), Column("oracle_user", Text, nullable=False),
+      Column("user_id", Text, ForeignKey("users.user_id"), nullable=False, unique=True),
+      UniqueConstraint("issuer", "fusion_origin", "directory_user_id"))
+Table("oracle_sso_attempts", metadata, Column("state_hash", Text, primary_key=True),
+      Column("browser_hash", Text, nullable=False), Column("encrypted_verifier", Text, nullable=False),
+      Column("nonce", Text, nullable=False), Column("expires_at", DateTime(timezone=True), nullable=False, index=True))
 Table("settings", metadata, identity(), Column("rate_source", JSONB, nullable=False),
       Column("budget_behavior", Text, nullable=False), money("budget_warning_pct", nullable=False),
       Column("tolerance_pct", JSONB, nullable=False), Column("tolerance_behavior", Text, nullable=False),
@@ -532,3 +540,8 @@ def _upgrade_master_data(connection):
                            .values(auth_mode="user_assertion"))
         connection.execute(text(f"ALTER TABLE {qualified('sessions')} ADD COLUMN IF NOT EXISTS oracle_origin TEXT"))
         connection.execute(insert(migrations).values(id=personal_sender_migration))
+
+    sso_migration = "019_oracle_interactive_sso"
+    if connection.execute(migrations.select().where(migrations.c.id == sso_migration)).first() is None:
+        connection.execute(text(f"ALTER TABLE {qualified('sessions')} ADD COLUMN IF NOT EXISTS oidc_issuer TEXT"))
+        connection.execute(insert(migrations).values(id=sso_migration))
