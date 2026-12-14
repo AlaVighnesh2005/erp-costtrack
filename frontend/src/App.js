@@ -120,57 +120,6 @@ const Protected = () => {
   );
 };
 
-function FusionLaunch({ onLoginSuccess }) {
-  const navigate = useNavigate();
-  const [error, setError] = useState("");
-  useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    const jwt = params.get("jwt");
-    const user = params.get("user");
-    if (!jwt && !user) {
-      navigate("/sign-in", { replace: true });
-      return;
-    }
-    const apiBase = process.env.REACT_APP_BACKEND_URL || "";
-    fetch(`${apiBase}/api/auth/fusion/launch`, {
-      method: "POST",
-      credentials: "include",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ jwt, user, cookie_only: true }),
-    })
-      .then(async (res) => {
-        if (!res.ok) {
-          const err = await res.json().catch(() => ({}));
-          throw new Error(err.detail || "Fusion launch failed");
-        }
-        return res.json();
-      })
-      .then((data) => {
-        try {
-          sessionStorage.setItem(ORACLE_LOGIN_KEY, JSON.stringify(data));
-        } catch {
-          // ignore storage errors
-        }
-        onLoginSuccess(data);
-      })
-      .catch((err) => {
-        setError(err.message || "Unable to sign in from Oracle Fusion");
-        setTimeout(() => navigate("/sign-in", { replace: true }), 2000);
-      });
-  }, [navigate, onLoginSuccess]);
-
-  return (
-    <div className="flex min-h-screen items-center justify-center bg-background p-6 text-center">
-      <div className="space-y-2">
-        <p className="text-sm font-medium text-foreground">
-          {error ? error : "Signing you into CostBridge from Oracle Fusion..."}
-        </p>
-        {error && <p className="text-xs text-muted-foreground">Redirecting to sign-in...</p>}
-      </div>
-    </div>
-  );
-}
-
 function AppRoutes() {
   const navigate = useNavigate();
   const { pathname } = useLocation();
@@ -201,12 +150,6 @@ function AppRoutes() {
       <ClerkAuthProvider bypass={!!oracleLogin || (!showClerk && signInPage)}
         onBackToOracle={showOracleSignIn} signInPage={signInPage}>
         <Routes>
-          <Route path="/fusion-launch" element={
-            <FusionLaunch onLoginSuccess={(login) => {
-              setOracleLogin(login);
-              navigate("/my-work", { replace: true });
-            }} />
-          } />
           <Route path="/sign-in/*" element={
             <AuthShell signIn>
               {showClerk ? (
