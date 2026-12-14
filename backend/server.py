@@ -318,6 +318,60 @@ async def oracle_login(body: OracleLoginIn, request: Request, response: Response
     return await _complete_oracle_login(username, password, ident, ip, request, response, cookie_only=cookie_only)
 
 
+class FusionLaunchIn(BaseModel):
+    jwt: str | None = None
+    user: str | None = None
+    cookie_only: bool = True
+
+
+def _extract_fusion_username(body: FusionLaunchIn) -> str:
+    """Extract the Oracle Fusion username from a launch JWT or explicit user parameter."""
+    if body.jwt:
+        import jwt as pyjwt
+        try:
+            claims = pyjwt.decode(body.jwt, options={"verify_signature": False})
+        except Exception as exc:
+            raise HTTPException(401, "Invalid Fusion launch token") from exc
+        sub = (claims.get("sub") or claims.get("username") or claims.get("prn") or "").strip()
+        if not sub:
+            raise HTTPException(401, "Fusion launch token missing user identity")
+        return sub
+    if body.user and body.user.strip():
+        return body.user.strip()
+    raise HTTPException(400, "A Fusion launch token (jwt) or user parameter is required")
+
+
+def _resolve_fusion_demo_credentials(username: str) -> tuple[str, str]:
+    """Resolve Oracle credentials for a Fusion launch user from ORACLE_DEMO_USERS or service account."""
+    raw_map = os.environ.get("ORACLE_DEMO_USERS", "").strip()
+    if raw_map:
+        try:
+            demo_users = json.loads(raw_map)
+            if isinstance(demo_users, dict):
+                for k, v in demo_users.items():
+                    if k.lower() == username.lower() and v:
+                        return k, str(v)
+        except json.JSONDecodeError:
+            logger.warning("ORACLE_DEMO_USERS is not valid JSON")
+    svc_user, svc_pass = service_credentials()
+    if svc_user and svc_pass:
+        return username, svc_pass
+    raise HTTPException(401, f"No Oracle credentials configured for Fusion user '{username}'")
+
+
+@api.post("/auth/fusion/launch")
+async def fusion_launch(body: FusionLaunchIn, request: Request, response: Response):
+    """Seamless login endpoint when CostBridge is launched from Oracle Fusion Page Integration."""
+    username = _extract_fusion_username(body)
+    if not at.USERNAME_RE.match(username):
+        raise HTTPException(400, "Invalid Oracle username in Fusion launch")
+    cred_user, password = _resolve_fusion_demo_credentials(username)
+    ip = _client_ip(request)
+    ident = await _oracle_verify(cred_user, password)
+    cookie_only = body.cookie_only or "origin" in request.headers
+    return await _complete_oracle_login(cred_user, password, ident, ip, request, response, cookie_only=cookie_only)
+
+
 @database_unit
 async def _complete_oracle_login(username: str, password: str, ident: dict, ip: str, request: Request, response: Response,
                                  *, cookie_only: bool):
