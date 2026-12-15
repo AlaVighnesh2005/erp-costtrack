@@ -657,6 +657,10 @@ def crew_plan_choice(plan):
     return {key: plan.get(key) for key in ("id", "shift", "start_date", "end_date")}
 
 
+def material_plan_choice(plan):
+    return {**crew_plan_choice(plan), "items": sorted({line["item_number"] for line in plan["lines"]})}
+
+
 async def _context(member, kind, project_number, task_number, crew_id, day, adapter=None, private=False,
                    reuse_project=False, refresh=False, plan_id=None, *, verified_project=None, selected_items=None):
     if kind not in CAPTURE or member["role"] not in CAPTURE[kind]:
@@ -713,12 +717,14 @@ async def _context(member, kind, project_number, task_number, crew_id, day, adap
         notices.append("The selected task is no longer available for this date. Select a task from the refreshed list.")
     crew_plans = [plan for plan in plans if plan["kind"] == "crew" and any(line.get("resource_type") == kind for line in plan["lines"])]
     crews = [crew for crew in all_crews if any(plan.get("crew_id") == crew["id"] for plan in crew_plans)]
-    choices = [row for row in crew_plans if crew_id and row.get("crew_id") == crew_id] if selected_task else []
-    selected_plan = next((row for row in choices if row["id"] == plan_id), None) if plan_id else choices[0] if len(choices) == 1 else None
-    plan = (next((row for row in plans if row["kind"] == "material"), None) if kind == "material"
-            else selected_plan)
-    if choices and not selected_plan and (len(choices) > 1 or plan_id):
-        notices.append("Choose a published shift plan for this crew and work date, or switch to manual entry.")
+    material = kind == "material"
+    options = ([row for row in plans if row["kind"] == "material"] if material
+               else [row for row in crew_plans if crew_id and row.get("crew_id") == crew_id])
+    choices = options if selected_task else []
+    plan = next((row for row in choices if row["id"] == plan_id), None) if plan_id else choices[0] if len(choices) == 1 else None
+    if choices and not plan and (len(choices) > 1 or plan_id):
+        notices.append("Choose a material plan to fill the rows, or add items manually." if material
+                       else "Choose a published shift plan for this crew and work date, or switch to manual entry.")
     crew_valid = not crew_id or any(crew["id"] == crew_id for crew in all_crews)
     unplanned_crew = bool(crew_id and kind != "material" and not choices)
     resources = [row for row in local_resources if open_record(row)]
@@ -740,7 +746,7 @@ async def _context(member, kind, project_number, task_number, crew_id, day, adap
             and (kind == "material" or bool(str(row.get("organization") or "").strip())) for row in mappings)
         if kind == "material":
             mapped_numbers = {row["local_number"] for row in mappings}
-            planned_numbers = {line.get("item_number") for line in (plan or {}).get("lines", [])}
+            planned_numbers = {line.get("item_number") for option in choices for line in option["lines"]}
             verify_mappings = mappings if selected_items is None else [row for row in mappings if row["local_number"] in selected_items]
             verified = await live_materials(adapter, verify_mappings, resources, oracle_expenditure_date(project_number, task_number, day),
                 (bu or {}).get("currency") or settings.get("currency", "USD"), notices,
@@ -775,7 +781,8 @@ async def _context(member, kind, project_number, task_number, crew_id, day, adap
                           "oracle_expenditure_date": oracle_expenditure_date(project_number, task_number, day) if is_oracle and selected_task else None},
             "integration": integration, "labor_plan": labor_plan,
             "hour_types": hour_types, "reason_codes": reasons, "bonus_rates": bonuses, "lookups": lookups,
-            "plan": plan if selected_task else None, "plan_choices": [crew_plan_choice(row) for row in choices],
+            "plan": plan if selected_task else None,
+            "plan_choices": [(material_plan_choice if material else crew_plan_choice)(row) for row in choices],
             "messages": list(dict.fromkeys(notices + integration["messages"])), "source": "oracle" if is_oracle else "local",
             "checked_at": checked_at or now_iso(), "scope": scope, "context_token": token,
             "ready": bool(selected_task and resources and crew_valid and (kind != "labor" or not unplanned_crew))}

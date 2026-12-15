@@ -66,7 +66,7 @@ def test_material_plan_usage_is_complete_scoped_and_aggregated(local_client, mat
     statements = []
 
     def capture(connection, cursor, statement, *unused):
-        if statement.lstrip().upper().startswith("SELECT"):
+        if statement.lstrip().upper().startswith(("SELECT", "WITH")):
             statements.append(statement)
 
     async def check():

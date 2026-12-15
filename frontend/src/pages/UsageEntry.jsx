@@ -202,7 +202,12 @@ function UsageDay({ type, catalog, periodField, openWeek, openingWeek, visible, 
           onChange={(p) => e.setHeader((h) => ({ ...h, ...p, ...(p.project_number !== undefined ? { crew_id: "" } : {}) }))} />
         <EntryCrewField testid={`${type}-entry-crew-select`} disabled={locked} context={context} header={e.header} onChange={selectCrew} />
         {periodField?.(e.header, working)}
-        <Field label="Date"><input type="date" disabled={locked || !scoped} className="cb-input" data-testid={`${type}-entry-date-input`} value={e.header.date} onChange={(ev) => e.setHeader((h) => ({ ...h, date: ev.target.value }))} /></Field>
+        <Field label="Date"><input type="date" disabled={locked || !scoped} className="cb-input" data-testid={`${type}-entry-date-input`} value={e.header.date} onChange={(ev) => {
+          e.setHeader((h) => ({ ...h, date: ev.target.value }));
+          e.setPlanId(null);
+          e.setMode("manual");
+          setRows((current) => current.map((row) => ({ ...row, planned: {}, plan_line: false })));
+        }} /></Field>
         <div className="flex items-end">
           <Button onClick={requestPlan} disabled={locked || planLoaded || context.loading || !e.header.crew_id || !context.plan || (type !== "labor" && !context.available)}
             aria-busy={!!loadingPlan} variant="secondary" className="w-full" data-testid={`${type}-load-plan-btn`}>

@@ -49,10 +49,13 @@ def test_dashboard_snapshot_preserves_values_and_live_thresholds(c, local_client
         assert response.status_code == 200, response.text
         assert len(statements) == 2, "Live user lookup plus one dashboard snapshot, without parallel use of a shared connection"
         result = response.json()
-        assert set(result) == {"rows", "cost_by_type", "kpis"}
+        assert set(result) == {"rows", "cost_by_type", "entries_by_type", "scope", "kpis"}
+        assert result["scope"] == "all"
         assert result["cost_by_type"] == {"labor": 100, "equipment": 3.5, "material": 10}
+        assert result["entries_by_type"] == {"labor": 2, "equipment": 1, "material": 1}
         assert result["kpis"] == {"actual_cost": 113.5, "approved_cost": 53.5, "pending_cost": 60,
-            "pending_count": 1, "flagged_count": 1, "erp_queue": queued, "over_budget": 0}
+            "entry_count": 4, "approved_count": 3, "pending_count": 1, "flagged_count": 1,
+            "erp_queue": queued, "over_budget": 0}
         rows = {row["resource_type"]: row for row in result["rows"]}
         assert (rows["labor"]["actual"], rows["labor"]["actual_cost"], rows["labor"]["pct"], rows["labor"]["status"]) == (5, 100, 50, "warning")
         assert (rows["equipment"]["actual"], rows["equipment"]["actual_cost"], rows["equipment"]["pct"], rows["equipment"]["status"]) == (1, 3.5, 0, "ok")

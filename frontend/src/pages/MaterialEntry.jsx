@@ -6,7 +6,7 @@ import { useApp } from "@/context/AppContext";
 import { useEntry } from "@/hooks/useEntry";
 import { entryScopeKey, planLoadKey, useEntryContext } from "@/hooks/useEntryContext";
 import { usePendingAction } from "@/hooks/usePendingAction";
-import EntryDataStatus from "@/components/EntryDataStatus";
+import EntryDataStatus, { ShiftPlanField } from "@/components/EntryDataStatus";
 import EntryCrewField from "@/components/EntryCrewField";
 import { useRememberWork } from "@/lib/recentProject";
 import { workScopeReady } from "@/lib/workSelection";
@@ -35,10 +35,14 @@ function MaterialDay({ catalog, periodField, openWeek, openingWeek, visible, ini
   const showRates = me.role !== "foreman";
   const e = useEntry("material", initialSelection, initialEntry, visible);
   const { setValidationReady, setContextToken } = e;
-  const context = useEntryContext("material", e.header, visible);
+  const dateScope = entryScopeKey(e.header);
+  const [planChoices, setPlanChoices] = useState({});
+  const chosenPlan = planChoices[dateScope] ?? e.planId ??
+    (initialSelection && entryScopeKey(initialSelection) === dateScope ? initialSelection.plan_id : null);
+  const context = useEntryContext("material", { ...e.header, plan_id: chosenPlan }, visible);
   const scoped = workScopeReady(e.header);
   useRememberWork(me.user_id, "material", { ...e.header, period: "day" }, context, visible);
-  const scope = entryScopeKey(e.header), currentScope = useRef(scope);
+  const scope = JSON.stringify([dateScope, chosenPlan || context.plan?.id]), currentScope = useRef(scope);
   currentScope.current = visible ? scope : null;
   const items = context.resources;
   const reasons = (context.reason_codes || master.reason_codes).filter((r) => r.resource_type === "material");
@@ -100,7 +104,9 @@ function MaterialDay({ catalog, periodField, openWeek, openingWeek, visible, ini
     try {
       const fresh = await context.refresh();
       if (currentScope.current !== scope || !fresh?.ready || !fresh.plan) return;
-      const { data } = await e.api.get("/plans/material-autofill", { params: { project_number: h.project_number, task_number: h.task_number, date: h.date } });
+      const { data } = await e.api.get("/plans/material-autofill", { params: {
+        project_number: h.project_number, task_number: h.task_number, date: h.date, plan_id: fresh.plan.id,
+      } });
       if (currentScope.current !== scope) return;
       if (!data.plan || data.lines.length === 0) {
         e.setMode("manual"); e.setPlanId(null);
@@ -112,8 +118,8 @@ function MaterialDay({ catalog, periodField, openWeek, openingWeek, visible, ini
       e.setMode("plan"); e.setPlanId(data.plan.id); e.setLines(valid);
       planRows.current = { scope, signature: planRowsSignature(valid) };
       setLoadedPlan(planLoadKey(scope, data.plan));
-      const none = valid.filter((l) => !l.qty_issued).length;
-      toast.success(`Loaded ${valid.length} items from plan (issued = remaining planned qty)${none ? ` - ${none} already fully used this period, enter issued manually` : ""}${valid.length < data.lines.length ? "; unavailable items excluded" : ""}`);
+      toast.success(`Loaded ${valid.length} ${valid.length === 1 ? "item" : "items"} from plan.`);
+      if (valid.some((line) => line.plan_review)) toast.info("Some planned quantities need review. Enter the actual amounts issued.");
     } catch (err) { if (currentScope.current === scope) toast.error(errMsg(err)); }
   });
   const requestPlan = () => {
@@ -142,7 +148,13 @@ function MaterialDay({ catalog, periodField, openWeek, openingWeek, visible, ini
           onChange={(crew_id) => e.setHeader((h) => ({ ...h, crew_id }))} />
         {periodField?.(e.header, working)}
         <Field label="Issue date">
-          <input type="date" disabled={locked || !scoped} className="cb-input" data-testid="material-entry-date-input" value={e.header.date} onChange={(ev) => e.setHeader((h) => ({ ...h, date: ev.target.value }))} />
+          <input type="date" disabled={locked || !scoped} className="cb-input" data-testid="material-entry-date-input" value={e.header.date} onChange={(ev) => {
+            e.setHeader((h) => ({ ...h, date: ev.target.value }));
+            e.setPlanId(null);
+            e.setMode("manual");
+            e.setLines((lines) => lines.map((line) => ({ ...line, plan_line: false, planned_qty: null,
+              used_qty: null, plan_review: false })));
+          }} />
         </Field>
         <Field label="Notes">
           <input disabled={locked} className="cb-input" data-testid="material-entry-notes-input" value={e.header.notes} placeholder="Store / issue slip ref"
@@ -159,6 +171,8 @@ function MaterialDay({ catalog, periodField, openWeek, openingWeek, visible, ini
         verifiedProject={context.project} workDates={[e.header.date].filter(Boolean)} />}
       <EntryDataStatus context={context} projectError={catalog.error} refreshProjects={catalog.refresh} type="material"
         disabled={working} onRefresh={() => setLoadedPlan(null)} />
+      <ShiftPlanField material context={context} value={chosenPlan} disabled={locked}
+        onChange={(id) => setPlanChoices((choices) => ({ ...choices, [dateScope]: id }))} />
       <ReplacePlanRowsDialog open={visible && replaceScope !== null && replaceScope === scope} onClose={() => setReplaceScope(null)} onReplace={loadPlan} />
       <div className="mb-2 flex items-center justify-between">
         <span className="text-xs text-muted-foreground" data-testid="entry-mode-label">
@@ -193,7 +207,7 @@ function MaterialDay({ catalog, periodField, openWeek, openingWeek, visible, ini
                   <td className="cb-td text-xs">{it?.uom || "-"}</td>
                   {showRates && <td className="cb-td num text-right text-xs">{it ? it.unit_cost == null ? "Price pending" : usd(it.unit_cost) : "-"}</td>}
                   <td className="cb-td num text-right text-xs text-muted-foreground" data-testid={`${t}-planned-qty`}>
-                    {ln.planned_qty != null ? `${num(ln.planned_qty)} / ${num(ln.used_qty)}` : "-"}
+                    {ln.plan_review ? "Review plan" : ln.planned_qty != null ? `${num(ln.planned_qty)} / ${num(ln.used_qty)}` : "-"}
                   </td>
                   <td className="cb-td"><QtyInput disabled={locked} testid={`${t}-qty-issued-input`} value={ln.qty_issued} onChange={(v) => e.setLine(i, { qty_issued: v })} /></td>
                   <td className="cb-td"><QtyInput disabled={locked} testid={`${t}-qty-wasted-input`} value={ln.qty_wasted} onChange={(v) => e.setLine(i, { qty_wasted: v })} /></td>

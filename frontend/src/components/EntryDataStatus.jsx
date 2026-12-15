@@ -5,14 +5,18 @@ import { usePendingAction } from "@/hooks/usePendingAction";
 import { Field, Sel } from "@/components/common";
 import { selectionLink } from "@/lib/workSelection";
 
-export function ShiftPlanField({ context, value, disabled, onChange }) {
+export function ShiftPlanField({ context, value, disabled, onChange, material = false }) {
   const choices = context.plan_choices || [];
   if (choices.length < 2 && !(choices.length && value && !context.plan)) return null;
+  const label = material ? "Published material plan" : "Published shift plan";
   return <div className="mb-4 max-w-md">
-    <Field label="Published shift plan">
-      <Sel aria-label="Published shift plan" value={value || ""} disabled={disabled}
-        onChange={(event) => onChange(event.target.value)} placeholder="Choose a shift plan"
-        options={choices.map((plan) => ({ value: plan.id, label: `${plan.shift || "Unspecified shift"} · ${plan.start_date} to ${plan.end_date}` }))} />
+    <Field label={label}>
+      <Sel aria-label={label} value={value || ""} disabled={disabled}
+        onChange={(event) => onChange(event.target.value)} placeholder={material ? "Choose a material plan" : "Choose a shift plan"}
+        options={choices.map((plan) => ({ value: plan.id, label: [
+          material ? plan.items?.join(", ") : plan.shift || "Unspecified shift", `${plan.start_date} to ${plan.end_date}`,
+          material && `Plan ${plan.id.slice(0, 8)}`,
+        ].filter(Boolean).join(" · ") }))} />
     </Field>
   </div>;
 }

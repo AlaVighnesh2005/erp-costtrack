@@ -28,7 +28,11 @@ def request_fingerprint(body):
 
 async def lock_entry_scope(body):
     # Weekly and daily writes take the same lock before checking for overlap.
-    key = json.dumps(entry_scope(body)[:3], separators=(",", ":"))
+    await lock_entry_project_task(*entry_scope(body)[:3])
+
+
+async def lock_entry_project_task(kind, project, task):
+    key = json.dumps((kind, project, task), separators=(",", ":"))
     await db.execute(select(func.pg_advisory_xact_lock(func.hashtextextended(key, 714239))))
 
 

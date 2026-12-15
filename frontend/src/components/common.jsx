@@ -48,6 +48,7 @@ const BADGE = {
   breach: ["Tolerance breach", "error"],
   absent: ["Absent / off", "neutral"],
   unplanned: ["Unplanned", "neutral"],
+  plan_review: ["Plan comparison needs review", "warning"],
   queued: ["Queued", "neutral"],
   processing: ["Processing", "info"],
   sent: ["Staged in Oracle", "received"],

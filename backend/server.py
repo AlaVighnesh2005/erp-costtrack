@@ -22,7 +22,11 @@ from pydantic import BaseModel, Field, model_validator
 from uuid import UUID
 from backend.oracle_reconcile import oq
 from backend.nonlabor import LABOR_ENTRIES, mapped_nonlabor
-from backend.cost_queries import active_conditions, dashboard_snapshot_query, material_usage_query, material_plan_usage, number
+from backend.cost_queries import (
+    APPROVED_STATES, active_conditions, dashboard_entries_query, dashboard_snapshot_query,
+    material_plan_units, material_plan_usage, material_plans_for_date,
+    material_usage_query, number, special_approval_flag,
+)
 from backend.cost_delivery import (
     attach_delivery, claimable_cost_conditions, cost_has_reference, delivery_state, mark_imported_transaction,
     result_updates, saved_references,
@@ -33,9 +37,13 @@ from backend.oracle_data import unique_records, sync_issue
 from backend.oracle_scheduled_auth import configured_oracle_origin, sender_mode
 from backend.core import OracleDelegationEnded, delegated_oracle_adapter, oracle_password_login_enabled
 from backend.oracle_sso import router as oracle_sso_router
+from backend.plan_progress import (
+    PROGRESS_COST_ROLES, PROGRESS_ROLES, plan_fingerprint, plan_has_recorded_work, plan_progress, preserve_existing_matches,
+    progress_entries, published_plans, save_entry_plan_links, save_planned_costs,
+)
 from backend.scheduled_credentials import PERSONAL_MODE, opted_in, revoke_connection, save_connection
 from backend.weekly_entries import (
-    EDITABLE, check_week_scope, entry_conflicts, entry_scope, get_week, lock_entry_scope,
+    EDITABLE, check_week_scope, entry_conflicts, entry_scope, get_week, lock_entry_project_task, lock_entry_scope,
     reject_overlap, request_fingerprint, week_days, week_view,
 )
 from starlette.middleware.cors import CORSMiddleware
@@ -104,6 +112,8 @@ PLANNERS = ["admin", "project_manager", "foreman"]
 CAPTURE = {"labor": PLANNERS, "equipment": PLANNERS, "material": ["admin", "store_manager", "foreman"]}
 APPROVERS = ["admin", "project_manager", "cost_controller"]
 ERP_ROLES = ["admin", "cost_controller"]
+OWN_ENTRY_ROLES = ("foreman", "store_manager")
+DASHBOARD_DETAIL_ROLES = (*APPROVERS, *OWN_ENTRY_ROLES)
 
 
 def _oracle_project(project: dict | None) -> bool:
@@ -571,6 +581,11 @@ async def _plan_roles_check(kind: str, member: dict):
 
 
 async def _plan_doc(body: PlanIn) -> dict:
+    try:
+        if any(date.fromisoformat(day).isoformat() != day for day in (body.start_date, body.end_date)):
+            raise ValueError
+    except ValueError:
+        raise HTTPException(422, "Enter valid start and end dates.") from None
     if body.end_date < body.start_date:
         raise HTTPException(400, "End date is before start date")
     project = await db.one(select(tables.projects).where(tables.projects.c.number == body.project_number))
@@ -639,27 +654,45 @@ async def create_plan(body: PlanIn, member: dict = Depends(all_active())):
 @api.put("/plans/{plan_id}")
 @database_unit
 async def update_plan(plan_id: str, body: PlanIn, member: dict = Depends(all_active())):
-    plan = await db.one(select(tables.plans).where(tables.plans.c.id == plan_id).with_for_update())
-    if not plan:
-        raise HTTPException(404, "Not found")
-    await _plan_roles_check(plan["kind"], member)
+    plan = await _lock_plan_for_change(plan_id, member)
     if body.kind != plan["kind"]:
         raise HTTPException(422, "Create a new plan to use a different plan type.")
-    if await db.one(select(tables.transactions).where(tables.transactions.c['plan_id'] == plan_id, tables.transactions.c['status'].is_distinct_from('draft'))):
-        raise HTTPException(409, "Entries were already captured against this plan - create a new plan instead")
-    upd = {**(await _plan_doc(body)), "status": "draft", "updated_at": now_iso()}
+    document = await _plan_doc(body)
+    if plan["status"] == "published" and plan_fingerprint(plan) == plan_fingerprint(document):
+        return plan
+    if plan.get("published_at") or plan["status"] == "published":
+        if await plan_has_recorded_work(plan, database=db):
+            raise HTTPException(409, "Work was recorded within this plan's scope. Create a new plan for revisions.")
+    upd = {**document, "status": "draft", "updated_at": now_iso()}
     await db.execute(update(tables.plans).where(tables.plans.c['id'] == plan_id).values(upd))
     await audit("plan", plan_id, "updated (back to draft)", member)
     return await db.one(select(tables.plans).where(tables.plans.c['id'] == plan_id))
 
 
+async def _lock_plan_for_change(plan_id, member):
+    query = select(tables.plans).where(tables.plans.c.id == plan_id)
+    before = await db.one(query)
+    if not before:
+        raise HTTPException(404, "Not found")
+    await _plan_roles_check(before["kind"], member)
+    scope = before["project_number"], before["task_number"]
+    # Capture already holds this lock when it writes dated work and takes FK locks.
+    for kind in ("equipment", "labor") if before["kind"] == "crew" else ("material",):
+        await lock_entry_project_task(kind, *scope)
+    plan = await db.one(query.with_for_update())
+    if not plan:
+        raise HTTPException(404, "Not found")
+    if (plan["project_number"], plan["task_number"]) != scope:
+        raise HTTPException(409, "This plan changed. Reload Planning and try again.")
+    return plan
+
+
 @api.post("/plans/{plan_id}/publish")
 @database_unit
 async def publish_plan(plan_id: str, member: dict = Depends(all_active())):
-    plan = await db.one(select(tables.plans).where(tables.plans.c.id == plan_id).with_for_update())
-    if not plan:
-        raise HTTPException(404, "Not found")
-    await _plan_roles_check(plan["kind"], member)
+    plan = await _lock_plan_for_change(plan_id, member)
+    if plan["status"] == "published":
+        return plan
     if not plan["lines"]:
         raise HTTPException(400, "Add at least one line before publishing")
     try:
@@ -674,7 +707,10 @@ async def publish_plan(plan_id: str, member: dict = Depends(all_active())):
             if clash:
                 raise HTTPException(409, f"Conflict: {', '.join(sorted(clash))} already planned on {o['project_number']}/{o['task_number']} "
                                          f"({o['start_date']} to {o['end_date']}, {o.get('shift')})")
-    await db.execute(update(tables.plans).where(tables.plans.c['id'] == plan_id).values({'status': 'published', 'published_at': now_iso()}))
+    published_at = now_iso()
+    await preserve_existing_matches(plan, database=db)
+    await save_planned_costs(plan, published_at, database=db)
+    await db.execute(update(tables.plans).where(tables.plans.c['id'] == plan_id).values(status="published", published_at=published_at))
     await audit("plan", plan_id, "published", member)
     return await db.one(select(tables.plans).where(tables.plans.c['id'] == plan_id))
 
@@ -724,19 +760,43 @@ async def autofill(type: Literal["labor", "equipment"], project_number: str, tas
 
 @api.get("/plans/material-autofill")
 @database_unit
-async def material_autofill(project_number: str, task_number: str, date: str, member: dict = Depends(all_active())):
+async def material_autofill(project_number: str, task_number: str, date: str, plan_id: str | None = None,
+                            member: dict = Depends(all_active())):
     _check_capture("material", member)
-    plan = await db.one(select(tables.plans).where(tables.plans.c['kind'] == 'material', tables.plans.c['status'] == 'published', tables.plans.c['project_number'] == project_number, tables.plans.c['task_number'] == task_number, tables.plans.c['start_date'] <= date, tables.plans.c['end_date'] >= date))
-    if not plan:
+    from backend.entry_context import material_plan_choice
+    plans = await material_plans_for_date(project_number, task_number, date, database=db)
+    if not plans:
         return {"plan": None, "lines": []}
-    used_by_item = await material_plan_usage(plan, database=db)
+    plan = (next((row for row in plans if row["id"] == plan_id), None) if plan_id
+            else plans[0] if len(plans) == 1 else None)
+    choices = [material_plan_choice(row) for row in plans]
+    if not plan:
+        return {"plan": None, "lines": [], "plan_choices": choices}
+    used_by_item = await material_plan_usage(plan, with_context=True, database=db)
+    units = material_plan_units(plan)
+    items = tables.items.c
+    current_units = {row["number"]: row["uom"] for row in await db.all(
+        select(items.number, items.uom).where(items.number.in_({line["item_number"] for line in plan["lines"]})))}
+    other_items = {line["item_number"] for other in plans if other["id"] != plan["id"] for line in other["lines"]}
+    quantities = {}
+    for line in plan["lines"]:
+        item = line["item_number"]
+        quantities[item] = quantities.get(item, 0) + line["planned_qty"]
     lines = []
-    for ln in plan["lines"]:
-        used = used_by_item.get(ln["item_number"], 0)
-        remaining = max(round(ln["planned_qty"] - used, 2), 0)
-        lines.append({"item_number": ln["item_number"], "plan_line": True, "planned_qty": ln["planned_qty"], "used_qty": round(used, 2),
+    for item, planned in quantities.items():
+        history = used_by_item.get(item, {})
+        used = history.get("qty") or 0
+        current_unit = current_units.get(item)
+        known_units = {value for value in (history.get("units") or []) if value}
+        if units.get(item):
+            known_units.add(units[item])
+        review = item in other_items or history.get("needs_review") or bool(known_units - {current_unit})
+        remaining = None if review else max(round(planned - used, 2), 0)
+        lines.append({"item_number": item, "plan_line": True, "planned_qty": planned, "used_qty": None if review else round(used, 2),
+                      "plan_review": bool(review),
                       "qty_issued": remaining or None, "qty_wasted": None, "qty_returned": None})
-    return {"plan": plan, "lines": lines}
+    return {"plan": {key: value for key, value in plan.items() if key != "baseline_details"},
+            "lines": lines, "plan_choices": choices}
 
 
 # ---------- Capture ----------
@@ -929,9 +989,17 @@ async def _sanitize_tx_foreign_keys(data: dict) -> dict:
     if not plan_id or str(plan_id).startswith("team_"):
         data["plan_id"] = None
     else:
-        plan_exists = await db.one(select(tables.plans.c.id).where(tables.plans.c.id == plan_id))
-        if not plan_exists:
-            data["plan_id"] = None
+        plan = tables.plans.c
+        material = data["type"] == "material"
+        conditions = [plan.id == plan_id, plan.status == "published", plan.kind == ("material" if material else "crew"),
+            plan.project_number == data["project_number"], plan.task_number == data["task_number"],
+            plan.start_date <= data["date"], plan.end_date >= data["date"]]
+        if not material:
+            conditions.extend((plan.crew_id == data.get("crew_id"), plan.lines.contains([{"resource_type": data["type"]}])))
+        if not await db.one(select(plan.id).where(*conditions)):
+            data.update(plan_id=None, mode="manual")
+            if data.get("source") == "plan":
+                data["source"] = "manual"
     return data
 
 
@@ -1053,6 +1121,8 @@ async def _write_new_entry(body, member, fresh, *, weekly_entry_id=None, entry_i
         tx["weekly_entry_id"] = weekly_entry_id
     settings = await _finalize(tx, body.action, member, item_costs={row["number"]: row for row in fresh["resources"]} if body.type == "material" and fresh else None)
     await db.execute(insert(tables.transactions).values(tx))
+    if body.action == "submit":
+        await save_entry_plan_links(tx, database=db)
     if tx["status"] == "approved":
         await _create_costs(tx, settings)
     await audit("transaction", tx["id"], f"created ({tx['status']})", member, {"ref": tx["ref"], "cost": tx["totals"]["cost"]})
@@ -1091,6 +1161,7 @@ async def _write_existing_entry(old, body, member, fresh):
                               tables.transactions.c.status == old["status"]).values(tx))
     if not result.rowcount:
         raise HTTPException(409, "Entry was already actioned by someone else")
+    await save_entry_plan_links(tx, previous=old, database=db)
     if tx["status"] == "approved":
         await _create_costs(tx, settings)
     await audit("transaction", tx_id, f"updated ({tx['status']})", member, {"cost": tx["totals"]["cost"]})
@@ -1346,6 +1417,16 @@ async def remove_week_draft(week_id: UUID, work_date: date, revision: int, membe
     return week_view({**week, **metadata}, await attach_delivery(remaining, database=db, tables=tables), member, _redact)
 
 
+def visible_entry_conditions(member, mine=False):
+    tx = tables.transactions.c
+    is_owner = tx.created_by_id == member["user_id"]
+    if mine or member["role"] in OWN_ENTRY_ROLES:
+        return [is_owner]
+    if member["role"] != "admin":
+        return [or_(tx.status != "draft", is_owner)]
+    return []
+
+
 @api.get("/transactions")
 async def list_tx(type: Optional[str] = None, status: Optional[str] = None, project_number: Optional[str] = None,
                   mine: bool = False, task_number: Optional[str] = None, crew_id: Optional[str] = None, member: dict = Depends(all_active())):
@@ -1360,10 +1441,7 @@ async def list_tx(type: Optional[str] = None, status: Optional[str] = None, proj
         q.append(tables.transactions.c.task_number == task_number)
     if crew_id is not None:
         q.append(tables.transactions.c.crew_id == crew_id if crew_id else tables.transactions.c.crew_id.is_(None))
-    if mine or member["role"] in ("foreman", "store_manager"):
-        q.append(tables.transactions.c.created_by_id == member["user_id"])
-    elif member["role"] != "admin":
-        q.append(or_(tables.transactions.c.status != "draft", tables.transactions.c.created_by_id == member["user_id"]))
+    q.extend(visible_entry_conditions(member, mine))
     rows = await db.all(select(tables.transactions).where(*q).order_by(tables.transactions.c['created_at'].desc()).limit(2000))
     return [_redact(tx, member) for tx in await attach_delivery(rows, database=db, tables=tables)]
 
@@ -1371,11 +1449,7 @@ async def list_tx(type: Optional[str] = None, status: Optional[str] = None, proj
 @api.get("/transactions/{tx_id}")
 @database_unit
 async def get_tx(tx_id: str, mine: bool = False, member: dict = Depends(all_active())):
-    q = [tables.transactions.c.id == tx_id]
-    if mine or member["role"] in ("foreman", "store_manager"):
-        q.append(tables.transactions.c.created_by_id == member["user_id"])
-    elif member["role"] != "admin":
-        q.append(or_(tables.transactions.c.status != "draft", tables.transactions.c.created_by_id == member["user_id"]))
+    q = [tables.transactions.c.id == tx_id, *visible_entry_conditions(member, mine)]
     tx = await db.one(select(tables.transactions).where(*q))
     if not tx:
         raise HTTPException(404, "Not found")
@@ -1396,12 +1470,17 @@ def approval_conditions(member, statuses):
     return conditions
 
 
+async def visible_approval_conditions(member):
+    settings = await get_settings()
+    statuses = [status for status in PENDING if member["role"] in step_roles(status, settings)]
+    return approval_conditions(member, statuses)
+
+
 @api.get("/approvals")
 @database_unit
 async def approvals(member: dict = Depends(require_role(*APPROVERS))):
-    settings = await get_settings()
-    statuses = [status for status in PENDING if member["role"] in step_roles(status, settings)]
-    return await db.all(select(tables.transactions).where(*approval_conditions(member, statuses))
+    conditions = await visible_approval_conditions(member)
+    return await db.all(select(tables.transactions).where(*conditions)
                         .order_by(tables.transactions.c.submitted_at.asc()).limit(2000))
 
 
@@ -1607,10 +1686,49 @@ async def reject_week(week_id: UUID, body: WeekRejectionIn, member: dict = Depen
 
 
 # ---------- Dashboard / reports ----------
+@api.get("/reports/published-plans")
+async def list_progress_plans(project_number: str, member: dict = Depends(require_role(*PROGRESS_ROLES))):
+    plan, task, crew = tables.plans, tables.tasks, tables.crews
+    return await db.all(published_plans(member).with_only_columns(
+        plan.c.id, plan.c.kind, plan.c.task_number, task.c.name.label("task_name"),
+        plan.c.start_date, plan.c.end_date, plan.c.shift, crew.c.name.label("crew_name"),
+    ).select_from(plan).join(task, and_(task.c.project_number == plan.c.project_number, task.c.number == plan.c.task_number))
+        .outerjoin(crew, crew.c.id == plan.c.crew_id).where(plan.c.project_number == project_number)
+        .order_by(plan.c.start_date.desc(), plan.c.task_number, plan.c.id))
+
+
+@api.get("/reports/published-plans/{plan_id}/progress")
+async def get_plan_progress(plan_id: str, member: dict = Depends(require_role(*PROGRESS_ROLES))):
+    baseline = tables.plan_cost_baselines
+    query = published_plans(member).where(tables.plans.c.id == plan_id).outerjoin(
+        baseline, baseline.c.plan_id == tables.plans.c.id).add_columns(baseline.c.details.label("baseline_details"))
+    if member["role"] in PROGRESS_COST_ROLES:
+        query = query.add_columns(baseline.c.costs)
+    plan = await db.one(query)
+    if not plan:
+        raise HTTPException(404, "Choose a published plan to view progress.")
+    return await plan_progress(plan, member, database=db)
+
+
+@api.get("/reports/published-plans/{plan_id}/entries")
+async def list_plan_entries(plan_id: str, group: str | None = None, needs_review: bool = False,
+                            offset: int = Query(0, ge=0), member: dict = Depends(require_role(*PROGRESS_ROLES))):
+    plan = await db.one(published_plans(member).where(tables.plans.c.id == plan_id))
+    if not plan:
+        raise HTTPException(404, "Choose a published plan to view entries.")
+    return await progress_entries(plan, member, group, needs_review, offset, database=db)
+
+
 @api.get("/dashboard")
 @database_unit
 async def dashboard(project_number: Optional[str] = None, member: dict = Depends(all_active())):
-    snapshot = await db.scalar(dashboard_snapshot_query(project_number, PENDING))
+    role = member["role"]
+    own_entries = role in OWN_ENTRY_ROLES
+    show_cost = role != "foreman"
+    snapshot = await db.scalar(dashboard_snapshot_query(
+        project_number, PENDING, owner_id=member["user_id"] if own_entries else None,
+        show_cost=show_cost, show_queue=role in ERP_ROLES,
+    ))
     warn = snapshot["warning_pct"] if snapshot["warning_pct"] is not None else DEFAULT_SETTINGS["budget_warning_pct"]
     summaries = snapshot["summaries"]
     material = {(r["project_number"], r["task_number"], r["item_number"]): r
@@ -1625,17 +1743,64 @@ async def dashboard(project_number: Optional[str] = None, member: dict = Depends
             actuals = usage.get((b["project_number"], b["task_number"], b["resource_type"]), {})
         actual, cost = actuals.get("qty", 0), actuals.get("cost", 0)
         pct = actual / b["qty"] * 100 if b["qty"] else 0
-        rows.append({**b, "actual": round(actual, 2), "actual_cost": round(cost, 2), "pct": round(pct, 1),
+        rows.append({**b, "actual": round(actual, 2), "actual_cost": None if own_entries else round(cost, 2), "pct": round(pct, 1),
                      "status": "stopped" if pct > 100 else "warning" if pct >= warn else "ok"})
-    by_type = {t: round(sum(x["cost"] for x in summaries if x["type"] == t), 2) for t in ("labor", "equipment", "material")}
-    queued = snapshot["queued"]
-    return {"rows": rows, "cost_by_type": by_type,
-            "kpis": {"actual_cost": round(sum(by_type.values()), 2),
-                     "approved_cost": round(sum(t["approved_cost"] for t in summaries), 2),
-                     "pending_cost": round(sum(t["pending_cost"] for t in summaries), 2),
-                     "pending_count": sum(t["pending_count"] for t in summaries),
-                     "flagged_count": sum(t["flagged_count"] for t in summaries),
-                     "erp_queue": queued, "over_budget": sum(1 for r in rows if r["status"] == "stopped")}}
+    types = ("labor", "equipment", "material")
+    return {
+        "scope": "mine" if own_entries else "all",
+        "rows": rows,
+        "cost_by_type": {t: round(sum(x["cost"] for x in summaries if x["type"] == t), 2) for t in types} if show_cost else {},
+        "entries_by_type": {t: sum(x["entry_count"] for x in summaries if x["type"] == t) for t in types},
+        "kpis": {
+            "actual_cost": round(sum(t["cost"] for t in summaries), 2) if show_cost else None,
+            "approved_cost": round(sum(t["approved_cost"] for t in summaries), 2) if show_cost else None,
+            "pending_cost": round(sum(t["pending_cost"] for t in summaries), 2) if show_cost else None,
+            "entry_count": sum(t["entry_count"] for t in summaries),
+            "approved_count": sum(t["approved_count"] for t in summaries),
+            "pending_count": sum(t["pending_count"] for t in summaries),
+            "flagged_count": sum(t["flagged_count"] for t in summaries),
+            "erp_queue": snapshot["queued"],
+            "over_budget": sum(1 for r in rows if r["status"] == "stopped"),
+        },
+    }
+
+
+@api.get("/dashboard/entries")
+@database_unit
+async def dashboard_entries(
+    status_group: Literal["active", "approved", "pending"],
+    project_number: str | None = None, task_number: str | None = None,
+    type: Literal["labor", "equipment", "material"] | None = None, item_number: str | None = None,
+    actionable_only: bool = False, flagged_only: bool = False,
+    offset: int = Query(0, ge=0), limit: int = Query(50, ge=1, le=100),
+    member: dict = Depends(require_role(*DASHBOARD_DETAIL_ROLES)),
+):
+    tx = tables.transactions.c
+    if item_number and type != "material":
+        raise HTTPException(422, "Choose Material for an item breakdown.")
+    if (actionable_only or flagged_only) and status_group != "pending":
+        raise HTTPException(422, "Choose Pending approval for approval filters.")
+    conditions = [*active_conditions(), *visible_entry_conditions(member)]
+    for column, value in ((tx.project_number, project_number), (tx.task_number, task_number), (tx.type, type)):
+        if value:
+            conditions.append(column == value)
+    if status_group != "active":
+        conditions.append(tx.status.in_(PENDING if status_group == "pending" else APPROVED_STATES))
+    if flagged_only:
+        conditions.append(special_approval_flag())
+    if actionable_only:
+        if member["role"] not in APPROVERS:
+            raise HTTPException(403, "This role cannot approve entries.")
+        conditions.extend(await visible_approval_conditions(member))
+    result = await db.scalar(dashboard_entries_query(
+        conditions, item_number=item_number, show_cost=member["role"] != "foreman", offset=offset, limit=limit,
+    ))
+    if status_group == "approved":
+        await attach_delivery(result["rows"], database=db, tables=tables)
+    summary = result["summary"]
+    if summary["total_cost"] is not None:
+        summary["total_cost"] = round(summary["total_cost"], 2)
+    return result
 
 
 @api.get("/audit")

@@ -101,6 +101,9 @@ Table("plans", metadata, identity(), Column("kind", Text, nullable=False), Colum
       Column("lines", JSONB, nullable=False), Column("created_by", Text), Column("created_by_id", Text),
       Column("created_at", Text), Column("updated_at", Text), Column("published_at", Text),
       task_reference(), CheckConstraint("end_date >= start_date"), CheckConstraint("kind IN ('crew', 'material')"))
+Table("plan_cost_baselines", metadata,
+      Column("plan_id", Text, ForeignKey("plans.id", ondelete="CASCADE"), primary_key=True),
+      Column("costs", JSONB, nullable=False), Column("details", JSONB))
 Table("weekly_entries", metadata, identity(), Column("week_start", Text, nullable=False), Column("range_end", Text),
       Column("type", Text, nullable=False), Column("project_number", Text, nullable=False),
       Column("task_number", Text, nullable=False), Column("crew_id", Text),
@@ -120,6 +123,10 @@ Table("transactions", metadata, identity(), Column("ref", Text, nullable=False, 
       Column("submitted_by", Text), Column("submitted_by_id", Text), Column("submitted_at", Text),
       Column("approved_at", Text), Column("posted_at", Text), task_reference(),
       CheckConstraint("type IN ('labor', 'equipment', 'material')"))
+Table("plan_actual_links", metadata,
+      Column("transaction_id", Text, ForeignKey("transactions.id", ondelete="CASCADE"), primary_key=True),
+      Column("resource_key", Text, primary_key=True),
+      Column("plan_id", Text, ForeignKey("plans.id"), nullable=False, index=True))
 Table("daily_entry_requests", metadata,
       Column("user_id", Text, primary_key=True), Column("request_id", Text, primary_key=True),
       Column("fingerprint", Text, nullable=False),
@@ -545,3 +552,8 @@ def _upgrade_master_data(connection):
     if connection.execute(migrations.select().where(migrations.c.id == sso_migration)).first() is None:
         connection.execute(text(f"ALTER TABLE {qualified('sessions')} ADD COLUMN IF NOT EXISTS oidc_issuer TEXT"))
         connection.execute(insert(migrations).values(id=sso_migration))
+
+    baseline_migration = "020_plan_baseline_details"
+    if connection.execute(migrations.select().where(migrations.c.id == baseline_migration)).first() is None:
+        connection.execute(text(f"ALTER TABLE {qualified('plan_cost_baselines')} ADD COLUMN IF NOT EXISTS details JSONB"))
+        connection.execute(insert(migrations).values(id=baseline_migration))

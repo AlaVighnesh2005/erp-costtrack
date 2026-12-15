@@ -278,6 +278,10 @@ const Editor = ({ kind, plan, published, setPlan, onSaved, onNew, catalog }) => 
       </div>
       <div className="flex flex-wrap items-center gap-2">
         {laborLink && <Button asChild variant="outline" className="h-auto min-h-10 whitespace-normal text-left"><Link to={laborLink}>Open published plan in Labor Entry</Link></Button>}
+        {published && plan.status === "published" && <Button asChild variant="outline">
+          <Link to={"/reports?" + new URLSearchParams({ view: "plan-progress", project_number: published.project_number,
+            plan_id: published.id })}>Track actuals</Link>
+        </Button>}
         <Button variant="ghost" disabled={!!busy} onClick={onNew} data-testid={`${kind}-plan-new-btn`}>New plan</Button>
         {plan.id && plan.status === "draft" && (
           <Button variant="ghost" disabled={!!busy} className="text-destructive" onClick={remove} data-testid={`${kind}-plan-delete-btn`}><Trash2 className="mr-1 h-4 w-4" />{busy === "delete" ? "Deleting draft…" : "Delete draft"}</Button>

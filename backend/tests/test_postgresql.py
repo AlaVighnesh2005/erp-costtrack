@@ -98,6 +98,8 @@ def test_seed_sql_and_sample_costs(monkeypatch):
             statement.compile(dialect=postgresql.dialect())
             source = statement.get_final_froms()[0]
             if isinstance(source, Join):
+                if source.left.name == "plans":
+                    return self.rows.get("plans", [])
                 assert source.left.name == "transactions"
                 return []  # A fresh seed has no earlier material usage.
             table = source.name

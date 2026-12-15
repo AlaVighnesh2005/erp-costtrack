@@ -308,6 +308,7 @@ function WeekReview({ week, showRates, onSelect, onSaved, custom }) {
             {validation?.errors?.map((message) => <p key={message} className="text-destructive">{message}</p>)}
             {validation?.blocked && !validation.errors?.length && <p className="text-destructive">Resolve the budget or plan tolerance check before submitting.</p>}
             {validation?.special?.required && <p className="text-warning">Special approval required for this date</p>}
+            {validation?.tolerance?.needs_review && <p className="text-warning">Some material quantities need a plan review.</p>}
             {entry && !validation?.blocked && !error && !validation?.special?.required && <p className="text-success">Ready for approval</p>}
           </div>
         </li>;
@@ -423,7 +424,7 @@ function WeeklyEntry({ type, catalog, seed, opened, periodField, openWeek, openi
     if (loaded) toast.success("Loaded published plans for " + loaded + (loaded === 1 ? " date" : " dates"));
     if (missing.length) toast.info("No published plan for " + missing.join(", "));
     if (unavailable.length) toast.info("Workers without a project assignment were skipped on " + unavailable.join(", "));
-    if (selectPlan.length) toast.info("Choose a shift plan on " + selectPlan.join(", "));
+    if (selectPlan.length) toast.info(`Choose a ${material ? "material" : "shift"} plan on ${selectPlan.join(", ")}.`);
     if (failures.length) toast.error(failures.join("\n"));
   });
 
@@ -473,8 +474,8 @@ function WeeklyEntry({ type, catalog, seed, opened, periodField, openWeek, openi
       </div>
     </div>
     {!!week.dates.length && included.includes(activeDate) ? <>
-      {!material && <ShiftPlanField context={context} value={selectedPlan} disabled={!editableDay || !!current.rows.length}
-        onChange={(id) => setPlanChoices((rows) => ({ ...rows, [scopeFor(activeDate)]: id }))} />}
+      <ShiftPlanField material={material} context={context} value={selectedPlan} disabled={!editableDay || !!current.rows.length}
+        onChange={(id) => setPlanChoices((rows) => ({ ...rows, [scopeFor(activeDate)]: id }))} />
       {current.rejectionReason && <p className="mb-3 text-sm text-warning">{current.rejectionReason}</p>}
       <WeekRows key={activeDate} type={type} rows={current.rows} context={{ ...context, reasons: context.reason_codes || master.reason_codes || [] }}
         hourTypes={hourTypes.filter((hour) => hour.active !== false ||

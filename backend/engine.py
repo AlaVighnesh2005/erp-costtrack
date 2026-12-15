@@ -1,7 +1,8 @@
 """Costing + validation + approval routing engine shared by labor, equipment and material."""
+from collections import defaultdict
 from datetime import date
 from sqlalchemy import select, or_, func
-from backend.cost_queries import active_conditions, material_usage, number
+from backend.cost_queries import active_conditions, material_plan_units, material_plan_usage, material_plans_for_date, material_usage, number
 try:
     from backend.core import db, tables
 except ModuleNotFoundError:
@@ -157,6 +158,10 @@ def step_roles(status: str, s: dict) -> list[str]:
     }.get(status, [])
 
 
+def effective_hour_rate(card):
+    return round(card["base_rate"] * card.get("multiplier", 1) + card.get("premium", 0), 2)
+
+
 async def price(tx: dict, item_costs=None) -> dict:
     t = tx["type"]
     tc = cost = 0.0
@@ -178,7 +183,7 @@ async def price(tx: dict, item_costs=None) -> dict:
             key = r.get("grade") if t == "labor" else r.get("cls")
             # rate lookup order: named resource override -> grade/class
             rc = rmap.get((f"RES:{ln['resource_number']}", ln["hour_type"])) or rmap.get((key, ln["hour_type"]))
-            rate = round(rc["base_rate"] * rc.get("multiplier", 1) + rc.get("premium", 0), 2) if rc else 0.0
+            rate = effective_hour_rate(rc) if rc else 0.0
             ln["present"] = ln.get("present", True)
             hrs = float(ln.get("hours") or 0) if ln["present"] else 0.0
             ln.update(hours=hrs, rate=rate, rate_key=key, rate_card_id=rc.get("id") if rc else None,
@@ -274,27 +279,64 @@ async def _tolerance_check(tx: dict, s: dict, preceding_entries=()) -> dict:
                 ln["tolerance_status"] = "matches" if ln["hours"] == p else "within" if abs(dev) <= tol else "breach"
                 breach = breach or ln["tolerance_status"] == "breach"
     else:
-        plan = await db.one(select(tables.plans).where(tables.plans.c['kind'] == 'material', tables.plans.c['status'] == 'published', tables.plans.c['project_number'] == tx['project_number'], tables.plans.c['task_number'] == tx['task_number'], tables.plans.c['start_date'] <= tx['date'], tables.plans.c['end_date'] >= tx['date']))
-        prior_usage = await material_usage(tx, [tables.transactions.c.date >= plan["start_date"],
-                                              tables.transactions.c.date <= plan["end_date"]], database=db) if plan else {}
-        if plan:
-            _merge_material_usage(prior_usage, preceding_entries, start=plan["start_date"], end=plan["end_date"])
-        planned = {ln["item_number"]: ln["planned_qty"] for ln in (plan or {}).get("lines", []) if ln.get("planned_qty")}
-        for ln in tx["lines"]:
-            p = planned.get(ln["item_number"])
-            if p is None:
-                ln.update(planned_qty=None, vs_plan_pct=None, tolerance_status="unplanned")
-                continue
-            prior = prior_usage.get(ln["item_number"], 0)
-            used = prior + ln["qty_consumed"]
-            dev = (used - p) / p * 100 if p else 100.0
-            ln.update(planned_qty=p, period_used=round(used, 2), vs_plan_pct=round(dev, 1),
-                      tolerance_status="breach" if dev > tol else "within")
-            breach = breach or ln["tolerance_status"] == "breach"
-        tx["plan_id"] = (plan or {}).get("id")
-    has_plan = any(ln.get("tolerance_status") not in (None, "unplanned") for ln in tx["lines"])
+        breach = await _material_tolerance(tx, tol, preceding_entries)
+    has_plan = any(ln.get("tolerance_status") not in (None, "unplanned", "plan_review") for ln in tx["lines"])
     return {"pct": tol, "breach": breach, "has_plan": has_plan, "behavior": s["tolerance_behavior"],
+            "needs_review": any(ln.get("tolerance_status") == "plan_review" for ln in tx["lines"]),
             "blocked": breach and s["tolerance_behavior"] == "stop"}
+
+
+async def _material_tolerance(tx, tolerance, preceding_entries):
+    plans = await material_plans_for_date(tx["project_number"], tx["task_number"], tx["date"], database=db)
+    candidates = defaultdict(list)
+    quantities = {}
+    for plan in plans:
+        planned = defaultdict(float)
+        for line in plan["lines"]:
+            if line.get("planned_qty"):
+                planned[line["item_number"]] += line["planned_qty"]
+        quantities[plan["id"]] = planned
+        for item in planned:
+            candidates[item].append(plan)
+    checks = defaultdict(list)
+    for line in tx["lines"]:
+        matches = candidates[line["item_number"]]
+        if len(matches) == 1:
+            checks[matches[0]["id"]].append(line)
+        else:
+            line.update(planned_qty=None, vs_plan_pct=None, tolerance_status="plan_review" if matches else "unplanned")
+    breach = False
+    for plan in plans:
+        lines = checks.get(plan["id"])
+        if not lines:
+            continue
+        units = material_plan_units(plan)
+        items = {line["item_number"] for line in lines}
+        recorded = await material_plan_usage(plan, items=items, exclude_entry=tx.get("id"),
+                                             with_context=True, database=db)
+        earlier = defaultdict(float)
+        for entry in preceding_entries:
+            for line in entry["lines"]:
+                if line.get("material_plan_id") == plan["id"]:
+                    earlier[line["item_number"], line.get("uom")] += line["qty_consumed"]
+        used_on_entry = defaultdict(float)
+        for line in lines:
+            item, unit = line["item_number"], line.get("uom")
+            p = quantities[plan["id"]][item]
+            history = recorded.get(item, {})
+            known_units = {value for value in (history.get("units") or []) if value}
+            known_units.update(prior_unit for (number_, prior_unit), qty in earlier.items()
+                               if number_ == item and prior_unit and qty)
+            if ((units.get(item) and units[item] != unit) or known_units - {unit} or history.get("needs_review")):
+                line.update(planned_qty=None, vs_plan_pct=None, tolerance_status="plan_review")
+                continue
+            used_on_entry[item] += line["qty_consumed"]
+            used = (history.get("qty") or 0) + earlier[item, unit] + used_on_entry[item]
+            dev = (used - p) / p * 100
+            line.update(material_plan_id=plan["id"], planned_qty=p, period_used=round(used, 2), vs_plan_pct=round(dev, 1),
+                        tolerance_status="breach" if dev > tolerance else "within")
+            breach |= line["tolerance_status"] == "breach"
+    return breach
 
 
 def missing_rate_errors(tx: dict, rate_source: str | None) -> list[str]:

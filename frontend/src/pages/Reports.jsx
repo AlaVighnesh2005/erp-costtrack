@@ -1,17 +1,18 @@
 import { useCallback, useMemo, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { Download } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
-import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useApp } from "@/context/AppContext";
 import { usePendingAction } from "@/hooks/usePendingAction";
 import { Empty, Field, PageHeader, Sel, StatusBadge } from "@/components/common";
 import { LoadingPanel } from "@/components/LoadingState";
 import { usePageData } from "@/hooks/usePageData";
-import TxDetail from "@/components/TxDetail";
-import OracleReference, { CopyReference } from "@/components/OracleReference";
-import CostStatusBadge from "@/components/CostStatusBadge";
+import TransactionDetailSheet from "@/components/TransactionDetailSheet";
 import { errMsg, num, usd, useApi } from "@/lib/api";
+import PlanProgress from "./PlanProgress";
+import DashboardEntries from "./DashboardEntries";
 
 const STATUSES = ["draft", "pending_step1", "pending_special", "pending_step2", "approved", "posted", "rejected"];
 
@@ -25,7 +26,7 @@ const toCsv = (rows, showRates) => {
   return out.map((r) => r.map((c) => `"${String(c ?? "").replace(/"/g, '""')}"`).join(",")).join("\n");
 };
 
-export default function Reports() {
+function CostTransactions() {
   const api = useApi();
   const { master, me, workDefault } = useApp();
   const showRates = me.role !== "foreman";
@@ -103,32 +104,31 @@ export default function Reports() {
           )}
         </>
       )}
-      <Sheet open={!!sel} onOpenChange={(o) => !o && setSel(null)}>
-        <SheetContent side="right" className="w-full overflow-y-auto border-border bg-background sm:max-w-3xl">
-          <SheetHeader><SheetTitle className="font-display">Transaction detail</SheetTitle></SheetHeader>
-          {sel && (
-            <div className="mt-4 space-y-6">
-              <TxDetail tx={sel} />
-              <div>
-                <div className="cb-eyebrow mb-2">ERP cost lines</div>
-                {sel.cost_transactions.length === 0 ? <p className="text-sm text-muted-foreground">Created once the entry is fully approved.</p> :
-                  sel.cost_transactions.map((c) => (
-                    <div key={c.id} className="space-y-2 border-t border-border py-3 text-sm">
-                      <div className="flex flex-wrap items-center justify-between gap-2"><span className="num text-xs">{c.ref} · {c.kind.replace(/_/g, " ")}</span><span className="num">{usd(c.amount)}</span><CostStatusBadge status={c.oracle_status || c.status} oracleDetails={c.response} /></div>
-                      <Field label="Oracle Unprocessed Transaction Reference"><OracleReference cost={c} testid={`report-oracle-reference-${c.ref}`} /></Field>
-                      {c.oracle_final_reference && <Field label="Final Oracle Project Cost"><CopyReference value={c.oracle_final_reference} label="Oracle project cost reference" /></Field>}
-                      {c.oracle_check_error && <p className="text-xs text-warning">{c.oracle_check_error}</p>}
-                    </div>
-                  ))}
-              </div>
-              <div>
-                <div className="cb-eyebrow mb-2">Audit trail</div>
-                {sel.audit.map((a) => <div key={a.id} className="text-xs text-muted-foreground">{new Date(a.at).toLocaleString()} - {a.by}: {a.action}</div>)}
-              </div>
-            </div>
-          )}
-        </SheetContent>
-      </Sheet>
+      <TransactionDetailSheet entry={sel} onClose={() => setSel(null)} showCosts={showRates} />
     </div>
+  );
+}
+
+export default function Reports() {
+  const [search, setSearch] = useSearchParams();
+  const view = search.get("view") === "plan-progress" ? "plan-progress" : "transactions";
+  if (view === "transactions" && search.get("from") === "dashboard" &&
+      ["active", "approved", "pending"].includes(search.get("status_group"))) {
+    return <DashboardEntries key={search.toString()} search={search} />;
+  }
+  return (
+    <Tabs value={view} onValueChange={(value) => setSearch((current) => {
+      const next = new URLSearchParams(current);
+      if (value === "plan-progress") next.set("view", value);
+      else next.delete("view");
+      return next;
+    }, { replace: true })}>
+      <TabsList className="mb-4" aria-label="Reports">
+        <TabsTrigger value="transactions">Cost transactions</TabsTrigger>
+        <TabsTrigger value="plan-progress">Plan vs actual</TabsTrigger>
+      </TabsList>
+      <TabsContent value="transactions"><CostTransactions /></TabsContent>
+      <TabsContent value="plan-progress"><PlanProgress search={search} setSearch={setSearch} /></TabsContent>
+    </Tabs>
   );
 }

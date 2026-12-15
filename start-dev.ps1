@@ -1,35 +1,59 @@
-# CostBridge Local Development Launcher (using Neon Database)
+param([switch]$BackendOnly)
+
+$ErrorActionPreference = 'Stop'
 $projectPath = $PSScriptRoot
-$backendPath = Join-Path $projectPath 'backend'
-$frontendPath = Join-Path $projectPath 'frontend'
 $pythonPath = Join-Path $projectPath '.venv\Scripts\python.exe'
+$frontendPath = Join-Path $projectPath 'frontend'
+$logPath = Join-Path $projectPath '.local\logs'
+$configUrl = 'http://127.0.0.1:8001/api/auth/oracle-sso/config'
 
-Write-Host "==========================================" -ForegroundColor Cyan
-Write-Host " Starting CostBridge Development Servers  " -ForegroundColor Cyan
-Write-Host "==========================================" -ForegroundColor Cyan
-
-# Automatically clean up lingering processes on ports 8001 and 3000
-foreach ($port in 8001, 3000) {
-    $conns = Get-NetTCPConnection -LocalPort $port -ErrorAction SilentlyContinue
-    if ($conns) {
-        $pids = $conns | Select-Object -ExpandProperty OwningProcess -Unique
-        foreach ($pidToKill in $pids) {
-            if ($pidToKill -gt 0) {
-                Write-Host "Freeing port $port (closing previous process PID $pidToKill)..." -ForegroundColor DarkGray
-                Stop-Process -Id $pidToKill -Force -ErrorAction SilentlyContinue
-            }
-        }
+function Test-BackendReady {
+    try {
+        $config = Invoke-RestMethod -Uri $configUrl -TimeoutSec 2
+        return $config.password -is [bool] -and $config.oracle_sso -is [bool]
+    } catch {
+        return $false
     }
 }
 
-# 1. Start Backend in a new window
-Write-Host "`n[1/2] Starting FastAPI Backend on http://127.0.0.1:8001..." -ForegroundColor Yellow
-Start-Process powershell -ArgumentList "-NoExit", "-Command", "cd '$projectPath'; .\.venv\Scripts\Activate.ps1; python -m uvicorn backend.server:app --host 127.0.0.1 --port 8001 --reload --reload-dir backend"
+if (!(Test-BackendReady)) {
+    if (!(Test-Path -LiteralPath $pythonPath)) { throw 'The project Python environment is missing.' }
+    if (!$env:DATABASE_URL -and !(Test-Path (Join-Path $projectPath 'backend\.env')) -and
+        !(Test-Path (Join-Path $projectPath 'backend\.env.local'))) {
+        throw 'Configure DATABASE_URL and AUTH_MASTER_KEY in backend/.env.local before starting CostBridge.'
+    }
+    New-Item -ItemType Directory -Path $logPath -Force | Out-Null
+    $backend = Start-Process -FilePath $pythonPath -WorkingDirectory $projectPath -WindowStyle Hidden -PassThru `
+        -ArgumentList '-m', 'uvicorn', 'backend.server:app', '--host', '127.0.0.1', '--port', '8001', '--reload', '--reload-dir', 'backend' `
+        -RedirectStandardOutput (Join-Path $logPath 'dev-backend.out.log') `
+        -RedirectStandardError (Join-Path $logPath 'dev-backend.err.log')
 
-# 2. Start Frontend in a new window
-Write-Host "[2/2] Starting React Frontend on http://localhost:3000..." -ForegroundColor Yellow
-Start-Process powershell -ArgumentList "-NoExit", "-Command", "cd '$frontendPath'; npm start"
+    $ready = $false
+    for ($attempt = 0; $attempt -lt 45; $attempt++) {
+        if ($backend.HasExited) { break }
+        if (Test-BackendReady) {
+            $ready = $true
+            break
+        }
+        Start-Sleep -Seconds 1
+    }
+    if (!$ready) {
+        if (!$backend.HasExited) { taskkill.exe /PID $backend.Id /T /F | Out-Null }
+        throw "The CostBridge backend could not start. See $logPath\dev-backend.err.log."
+    }
+}
 
-Write-Host "`nBoth servers are launching in separate windows!" -ForegroundColor Green
-Write-Host "Frontend will open at: http://localhost:3000" -ForegroundColor Cyan
-Write-Host "Backend API docs at:   http://127.0.0.1:8001/docs" -ForegroundColor Cyan
+Write-Host 'CostBridge backend is ready at http://127.0.0.1:8001.'
+if ($BackendOnly) { return }
+
+$env:REACT_APP_BACKEND_URL = 'http://127.0.0.1:8001'
+$env:HOST = '127.0.0.1'
+$env:PORT = '3000'
+$env:BROWSER = 'none'
+Write-Host 'Starting the frontend at http://localhost:3000.'
+Push-Location $frontendPath
+try {
+    npm.cmd start
+} finally {
+    Pop-Location
+}

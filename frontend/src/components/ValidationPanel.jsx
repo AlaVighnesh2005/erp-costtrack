@@ -5,6 +5,8 @@ import { num, usd } from "@/lib/api";
 export default function ValidationPanel({ tx }) {
   if (!tx?.validation) return null;
   const v = tx.validation;
+  const reviewPlan = v.tolerance.needs_review;
+  const toleranceStatus = v.tolerance.breach ? "breach" : reviewPlan ? "plan_review" : v.tolerance.has_plan ? "within" : "unplanned";
   return (
     <div className="grid gap-4 lg:grid-cols-3" data-testid="validation-panel">
       <div className="cb-card p-4">
@@ -27,10 +29,12 @@ export default function ValidationPanel({ tx }) {
       <div className="cb-card p-4">
         <div className="mb-3 flex items-center justify-between">
           <span className="cb-eyebrow">Plan tolerance (±{v.tolerance.pct}%)</span>
-          <StatusBadge status={!v.tolerance.has_plan ? "unplanned" : v.tolerance.breach ? "breach" : "within"} label={!v.tolerance.has_plan ? "No plan" : undefined} testid="tolerance-status-badge" />
+          <StatusBadge status={toleranceStatus} label={toleranceStatus === "unplanned" ? "No plan" : undefined} testid="tolerance-status-badge" />
         </div>
         <p className="text-sm text-muted-foreground">
-          {!v.tolerance.has_plan ? "No published plan rows to compare against - manual entry." : v.tolerance.breach ? "One or more rows deviate from plan beyond tolerance - standard approval required." : "All planned rows are within tolerance."}
+          {v.tolerance.breach ? "One or more rows deviate from plan beyond tolerance." : reviewPlan
+            ? "Some material quantities need a review because plans overlap or recorded units differ."
+            : v.tolerance.has_plan ? "All planned rows are within tolerance." : "No published plan rows to compare against."}
         </p>
         <p className="mt-2 text-xs text-muted-foreground">Behavior: {v.tolerance.behavior === "stop" ? "Stopper" : "Warning only"}</p>
         <div className="mt-3 flex items-center gap-2 text-sm" data-testid="auto-approval-eligibility">
