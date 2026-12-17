@@ -136,8 +136,25 @@ def oracle_password_login_enabled() -> bool:
     return os.getenv("ORACLE_PASSWORD_LOGIN_ENABLED", "0" if oracle_sso_enabled() else "1") == "1"
 
 
+def oracle_sso_provider():
+    from backend.oracle_scheduled_auth import https_origin
+
+    issuer = os.getenv("ORACLE_OIDC_ISSUER", "").strip()
+    issuer_origin = https_origin(issuer)
+    domain = https_origin(os.getenv("ORACLE_OIDC_DOMAIN", "").strip() or issuer)
+    # A shared Oracle issuer serves many domains. Keep bindings local to the configured tenant.
+    provider_key = issuer if domain == issuer_origin else f"{domain}|{issuer}"
+    return domain, issuer, provider_key
+
+
 def current_sso_issuer(issuer) -> bool:
-    return oracle_sso_enabled() and issuer == os.getenv("ORACLE_OIDC_ISSUER", "").strip()
+    if not oracle_sso_enabled():
+        return False
+    try:
+        _, _, provider_key = oracle_sso_provider()
+    except ValueError:
+        return False
+    return issuer == provider_key
 
 
 def _allowed_origins() -> set[str]:

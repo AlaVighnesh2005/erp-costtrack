@@ -126,7 +126,9 @@ function AppRoutes() {
   const [showClerk, setShowClerk] = useState(false);
   const [clerkSignedIn, setClerkSignedIn] = useState(false);
   const ssoResult = new URLSearchParams(search).get("oracle-sso");
-  const completingSso = pathname === "/my-work" && ssoResult === "complete";
+  const completingLaunch = pathname === "/my-work" && ssoResult === "launched";
+  const completingSso = completingLaunch || (pathname === "/my-work" && ssoResult === "complete");
+  const launchStatusPage = pathname === "/oracle-launch-status";
   const [oracleLogin, setOracleLogin] = useState(() => completingSso ? null : restoreOracleLogin());
   const signInPage = pathname.startsWith("/sign-in");
   const signUpPage = pathname.startsWith("/sign-up");
@@ -142,14 +144,14 @@ function AppRoutes() {
       if (controller.signal.aborted) return;
       clearOracleSession();
       setOracleLogin(null);
-      navigate("/sign-in?oracle-sso=failed", { replace: true });
+      navigate(completingLaunch ? "/oracle-launch-status" : "/sign-in?oracle-sso=failed", { replace: true });
     });
     return () => controller.abort();
-  }, [completingSso, navigate]);
+  }, [completingLaunch, completingSso, navigate]);
   useEffect(() => {
-    const label = signInPage ? "Sign in" : signUpPage ? "Sign up" : pageLabel(pathname);
+    const label = launchStatusPage ? "Oracle launch" : signInPage ? "Sign in" : signUpPage ? "Sign up" : pageLabel(pathname);
     document.title = `${label} | CostBridge`;
-  }, [pathname, signInPage, signUpPage]);
+  }, [pathname, launchStatusPage, signInPage, signUpPage]);
   useEffect(() => {
     if (!oracleLogin) return undefined;
     const onStorage = (event) => {
@@ -164,7 +166,7 @@ function AppRoutes() {
     setShowClerk(false);
     navigate("/sign-in", { replace: true });
   };
-  const restoringClerk = !oracleLogin && !completingSso && !showClerk && !signInPage && !signUpPage && !clerkSignedIn;
+  const restoringClerk = !oracleLogin && !completingSso && !launchStatusPage && !showClerk && !signInPage && !signUpPage && !clerkSignedIn;
   const oracleForm = <OracleSignIn
     ssoFailed={ssoResult === "failed"}
     onLoginSuccess={(login) => {
@@ -180,10 +182,15 @@ function AppRoutes() {
   return (
     <>
       {restoringClerk && <AuthShell signIn>{oracleForm}</AuthShell>}
-      <ClerkAuthProvider bypass={!!oracleLogin || completingSso || (!showClerk && signInPage)}
+      <ClerkAuthProvider bypass={!!oracleLogin || completingSso || launchStatusPage || (!showClerk && signInPage)}
         onBackToOracle={showOracleSignIn} signInPage={signInPage}
         restoring={restoringClerk} onSessionChange={setClerkSignedIn}>
         <Routes>
+          <Route path="/oracle-launch-status" element={
+            <WorkspaceOpening focus message="Could not open CostBridge from Oracle"
+              error="Return to the Oracle tab, confirm you are signed in, and open CostBridge again. If this keeps happening, contact your CostBridge administrator."
+              action={<Button type="button" variant="outline" onClick={showOracleSignIn}>Open regular sign-in</Button>} />
+          } />
           <Route path="/sign-in/*" element={
             <AuthShell signIn>
               {showClerk ? (

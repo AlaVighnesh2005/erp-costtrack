@@ -24,14 +24,17 @@ from starlette.responses import JSONResponse, RedirectResponse
 
 from backend import auth_tokens as auth
 from backend.core import (DEFAULT_ROLE, audit, create_session, db, effective_role, now_iso,
-                          oracle_password_login_enabled, oracle_sso_enabled, revoke_session, set_session_cookie, tables)
+                          oracle_password_login_enabled, oracle_sso_enabled, oracle_sso_provider, revoke_session,
+                          set_session_cookie, tables)
 from backend.oracle_scheduled_auth import configured_oracle_origin, https_origin
 
 
 router = APIRouter(prefix="/api/auth/oracle-sso")
 START = "/api/auth/oracle-sso/start"
+LAUNCH = "/api/auth/oracle-sso/launch"
 CALLBACK = "/api/auth/oracle-sso/callback"
 BROWSER_COOKIE = "__Host-cb_oidc"
+LAUNCH_STATE_PREFIX = "fusion."
 ATTEMPT_TTL = 600
 PRIVATE_HEADERS = {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer",
                    "Content-Security-Policy": "frame-ancestors 'none'"}
@@ -42,8 +45,10 @@ class CallbackAccessLogFilter(logging.Filter):
         # Uvicorn includes the request query in the second argument.
         if isinstance(record.args, tuple) and len(record.args) == 5:
             address, method, target, version, status = record.args
-            if isinstance(target, str) and target.split("?", 1)[0] == CALLBACK:
-                record.args = (address, method, CALLBACK, version, status)
+            if isinstance(target, str):
+                path = target.partition("?")[0]
+                if path in {LAUNCH, CALLBACK}:
+                    record.args = (address, method, path, version, status)
         return True
 
 
@@ -58,6 +63,7 @@ class SsoError(Exception):
 class SsoConfig:
     domain: str
     issuer: str
+    provider_key: str
     app_origin: str
     fusion_origin: str
     client_id: str
@@ -73,11 +79,11 @@ class SsoConfig:
         return self.app_origin + CALLBACK
 
     def hash_state(self, state):
-        return digest(json.dumps([self.issuer, self.client_id, self.redirect_uri, self.fusion_origin, state]))
+        return digest(json.dumps([self.provider_key, self.client_id, self.redirect_uri, self.fusion_origin, state]))
 
 
 def config():
-    issuer = os.getenv("ORACLE_OIDC_ISSUER", "").strip()
+    domain, issuer, provider_key = oracle_sso_provider()
     app_origin = os.getenv("ORACLE_OIDC_APP_ORIGIN", "")
     fusion_origin = configured_oracle_origin()
     client_id, scope, audience, key_id, key_file = (
@@ -92,7 +98,7 @@ def config():
                 not isinstance(value, str) or not auth.USERNAME_RE.fullmatch(value) for value in links.values()
             ) or len({value.lower() for value in links.values()}) != len(links)):
         raise SsoError("invalid configuration")
-    return SsoConfig(https_origin(issuer), issuer, app_origin, fusion_origin, client_id, scope, audience, key_id,
+    return SsoConfig(domain, issuer, provider_key, app_origin, fusion_origin, client_id, scope, audience, key_id,
                      key_file, os.getenv("ORACLE_OIDC_USERNAME_CLAIM", "sub").strip(), links)
 
 
@@ -206,7 +212,7 @@ async def exchange(settings, code, attempt):
 
 async def resolve_account(settings, identity, username):
     accounts, users = tables.oracle_sso_accounts, tables.users
-    issuer, subject, directory_user_id = settings.issuer, identity["sub"], identity["user_id"]
+    issuer, subject, directory_user_id = settings.provider_key, identity["sub"], identity["user_id"]
     match = select(accounts).where(accounts.c.issuer == issuer, accounts.c.subject == subject,
                                    accounts.c.fusion_origin == settings.fusion_origin)
     account = await db.one(match)
@@ -245,7 +251,7 @@ async def establish_session(settings, identity, username, credential, expires, r
                 await revoke_session(claims["sid"])
         _, cookie = await create_session(account["user_id"], username, credential,
             request.client.host if request.client else None, request.headers.get("user-agent"),
-            oracle_origin=settings.fusion_origin, oidc_issuer=settings.issuer, access_expires_at=expires)
+            oracle_origin=settings.fusion_origin, oidc_issuer=settings.provider_key, access_expires_at=expires)
         await audit("auth", account["user_id"], "Oracle SSO login",
                     {**account, "role": effective_role(account["role"])})
     set_session_cookie(response, cookie, oidc=True)
@@ -258,9 +264,13 @@ async def sign_in_config():
 
 
 @router.get("/start")
-async def start():
+@router.get("/launch")
+async def start(request: Request):
     if not oracle_sso_enabled():
         return private_response("Oracle single sign-on is not enabled.", 404)
+    launched_from_fusion = request.url.path == LAUNCH
+    if launched_from_fusion and request.url.query:
+        return private_response("Use the CostBridge launcher URL without any parameters.", 400)
     try:
         settings = config()
         async with client() as http:
@@ -268,6 +278,8 @@ async def start():
     except (SsoError, TypeError, ValueError, httpx.HTTPError, httpx.InvalidURL):
         return private_response("Oracle single sign-on is unavailable. Contact your CostBridge administrator.", 503)
     state, browser, verifier, nonce = (secrets.token_urlsafe(32) for _ in range(4))
+    if launched_from_fusion:
+        state = LAUNCH_STATE_PREFIX + state
     state_hash = settings.hash_state(state)
     now = datetime.now(timezone.utc)
     async with db.transaction():
@@ -275,11 +287,13 @@ async def start():
         await db.execute(insert(tables.oracle_sso_attempts).values(state_hash=state_hash,
             browser_hash=digest(browser), encrypted_verifier=auth.encrypt_secret(verifier, state_hash, purpose="oidc"),
             nonce=nonce, expires_at=now + timedelta(seconds=ATTEMPT_TTL)))
-    params = urlencode({"response_type": "code", "scope": f"openid profile {settings.scope}",
+    params = {"response_type": "code", "scope": f"openid profile {settings.scope}",
         "client_id": settings.client_id, "redirect_uri": settings.redirect_uri, "state": state, "nonce": nonce,
         "code_challenge": base64.urlsafe_b64encode(sha256(verifier.encode()).digest()).decode().rstrip("="),
-        "code_challenge_method": "S256"})
-    response = RedirectResponse(metadata["authorization_endpoint"] + "?" + params, 302, headers=PRIVATE_HEADERS)
+        "code_challenge_method": "S256"}
+    if launched_from_fusion:
+        params["prompt"] = "none"
+    response = RedirectResponse(metadata["authorization_endpoint"] + "?" + urlencode(params), 302, headers=PRIVATE_HEADERS)
     response.set_cookie(BROWSER_COOKIE, browser, httponly=True, secure=True, samesite="lax", path="/", max_age=ATTEMPT_TTL)
     return response
 
@@ -294,7 +308,8 @@ async def callback(request: Request):
         return private_response("Oracle single sign-on is unavailable. Contact your CostBridge administrator.", 503)
     params = request.query_params
     state, browser = params.get("state", ""), request.cookies.get(BROWSER_COOKIE, "")
-    if len(state) != 43 or len(browser) != 43 or len(params.getlist("state")) != 1:
+    launched_from_fusion = state.startswith(LAUNCH_STATE_PREFIX)
+    if len(state.removeprefix(LAUNCH_STATE_PREFIX)) != 43 or len(browser) != 43 or len(params.getlist("state")) != 1:
         return private_response("This sign-in attempt expired or could not be verified. Reopen CostBridge from Oracle.", 400)
     attempts = tables.oracle_sso_attempts
     deleted = await db.execute(delete(attempts).where(attempts.c.state_hash == settings.hash_state(state),
@@ -302,7 +317,8 @@ async def callback(request: Request):
     attempt = deleted.mappings().one_or_none()
     if not attempt:
         return private_response("This sign-in attempt expired or could not be verified. Reopen CostBridge from Oracle.", 400)
-    response = RedirectResponse(settings.app_origin + "/my-work?oracle-sso=complete", 303, headers=PRIVATE_HEADERS)
+    result = "launched" if launched_from_fusion else "complete"
+    response = RedirectResponse(settings.app_origin + f"/my-work?oracle-sso={result}", 303, headers=PRIVATE_HEADERS)
     response.delete_cookie(BROWSER_COOKIE, httponly=True, secure=True, samesite="lax", path="/")
     try:
         code = params.get("code", "")
@@ -312,5 +328,6 @@ async def callback(request: Request):
         await establish_session(settings, identity, username, access_token, expires, request, response)
     except (SsoError, auth.AuthError, httpx.HTTPError, httpx.InvalidURL, jwt.PyJWTError,
             ValueError, TypeError, OSError, OverflowError, UnsupportedAlgorithm):
-        response.headers["location"] = settings.app_origin + "/sign-in?oracle-sso=failed"
+        failure_path = "/oracle-launch-status" if launched_from_fusion else "/sign-in?oracle-sso=failed"
+        response.headers["location"] = settings.app_origin + failure_path
     return response

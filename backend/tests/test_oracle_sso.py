@@ -13,7 +13,8 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 
 
-ISSUER = "https://identity.example.test/"
+DOMAIN = "https://identity.example.test"
+ISSUER = "https://identity.oraclecloud.com/"
 APP = "https://costbridge.example.test"
 FUSION = "https://fusion.example.test"
 CLIENT = "test-costbridge-client"
@@ -34,7 +35,8 @@ def pilot(monkeypatch, tmp_path):
     key_path.write_bytes(key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
                                            serialization.NoEncryption()))
     for name, value in {
-        "ORACLE_OIDC_ENABLED": "1", "ORACLE_OIDC_ISSUER": ISSUER, "ORACLE_OIDC_APP_ORIGIN": APP,
+        "ORACLE_OIDC_ENABLED": "1", "ORACLE_OIDC_ISSUER": ISSUER, "ORACLE_OIDC_DOMAIN": DOMAIN,
+        "ORACLE_OIDC_APP_ORIGIN": APP,
         "ORACLE_FUSION_BASE": FUSION, "ORACLE_OIDC_CLIENT_ID": CLIENT, "ORACLE_OIDC_FUSION_SCOPE": SCOPE,
         "ORACLE_OIDC_FUSION_AUDIENCE": AUDIENCE, "ORACLE_OIDC_KEY_ID": "pilot",
         "ORACLE_OIDC_KEY_FILE": str(key_path), "ORACLE_OIDC_ACCOUNT_LINKS": "{}",
@@ -79,15 +81,16 @@ def test_rejects_invalid_identity_or_delegation(pilot):
 def test_untrusted_provider_urls_and_callback_logs(pilot):
     sso, _, _ = pilot
     settings = sso.config()
-    assert sso.trusted_endpoint(settings, ISSUER + "token") == ISSUER + "token"
+    assert sso.trusted_endpoint(settings, DOMAIN + "/token") == DOMAIN + "/token"
     for url in ["http://identity.example.test/token", "https://other.example.test/token",
-                "https://identity.example.test/token?x=y", "https://x@identity.example.test/token"]:
+                ISSUER + "token", "https://identity.example.test/token?x=y", "https://x@identity.example.test/token"]:
         with pytest.raises(sso.SsoError):
             sso.trusted_endpoint(settings, url)
-    access_log = logging.LogRecord("uvicorn.access", logging.INFO, "", 1,
-        '%s "%s %s HTTP/%s" %d', ("local", "GET", sso.CALLBACK + "?code=hush&state=private", "1.1", 303), None)
-    sso.CallbackAccessLogFilter().filter(access_log)
-    assert "hush" not in access_log.getMessage() and "private" not in access_log.getMessage()
+    for path in (sso.LAUNCH, sso.CALLBACK):
+        access_log = logging.LogRecord("uvicorn.access", logging.INFO, "", 1,
+            '%s "%s %s HTTP/%s" %d', ("local", "GET", path + "?code=hush&state=private", "1.1", 303), None)
+        sso.CallbackAccessLogFilter().filter(access_log)
+        assert "hush" not in access_log.getMessage() and "private" not in access_log.getMessage()
 
 
 def test_sso_browser_callback_is_single_use_and_cookie_only(pilot, local_client, monkeypatch):
@@ -100,16 +103,19 @@ def test_sso_browser_callback_is_single_use_and_cookie_only(pilot, local_client,
     # Existing demo-name privileges are only inherited with explicit identity linking.
     local_client.portal.call(db.execute, insert(tables.users).values(
         user_id="oracle_pilot_manager", name="Pilot Manager", role="project_manager"))
-    monkeypatch.setenv("ORACLE_OIDC_ACCOUNT_LINKS", '{"pilot_manager-guid":"pilot_manager"}')
+    local_client.portal.call(db.execute, insert(tables.users).values(
+        user_id="oracle_pilot_foreman", name="Pilot Foreman", role="foreman"))
+    monkeypatch.setenv("ORACLE_OIDC_ACCOUNT_LINKS", '{"pilot_manager-guid":"pilot_manager","pilot_foreman-guid":"pilot_foreman"}')
     observed = {}
     exchanges = []
 
     def provider(request):
+        assert request.url.host == "identity.example.test"
         if request.url.path == "/.well-known/openid-configuration":
             return httpx.Response(200, json={
                 "issuer": ISSUER, "code_challenge_methods_supported": ["S256"],
-                "authorization_endpoint": ISSUER + "authorize",
-                "token_endpoint": ISSUER + "token", "jwks_uri": ISSUER + "keys",
+                "authorization_endpoint": DOMAIN + "/authorize",
+                "token_endpoint": DOMAIN + "/token", "jwks_uri": DOMAIN + "/keys",
             })
         if request.url.path == "/keys":
             return httpx.Response(200, json={"keys": keys})
@@ -126,11 +132,13 @@ def test_sso_browser_callback_is_single_use_and_cookie_only(pilot, local_client,
     sso_config = local_client.get(APP + "/api/auth/oracle-sso/config")
     assert sso_config.json() == {"oracle_sso": True, "password": False}
 
-    def begin():
-        start = local_client.get(APP + sso.START + "?return_to=https://wrong.example.test", follow_redirects=False)
+    def begin(*, launch=False):
+        path = sso.LAUNCH if launch else sso.START + "?return_to=https://wrong.example.test"
+        start = local_client.get(APP + path, follow_redirects=False)
         query = parse_qs(urlsplit(start.headers["location"]).query)
         assert urlsplit(start.headers["location"]).hostname == "identity.example.test"
         assert query["redirect_uri"] == [APP + sso.CALLBACK]
+        assert query.get("prompt") == (["none"] if launch else None)
         observed.update(nonce=query["nonce"][0], challenge=query["code_challenge"][0])
         assert "Secure" in start.headers["set-cookie"] and "HttpOnly" in start.headers["set-cookie"]
         return query["state"][0]
@@ -182,7 +190,26 @@ def test_sso_browser_callback_is_single_use_and_cookie_only(pilot, local_client,
                 await db.execute(update(users).where(manager).values(role="project_manager"))
 
     local_client.portal.call(check_adapter)
-    assert complete(begin(), "curtis.feitty").status_code == 303
+    assert local_client.get(APP + sso.LAUNCH, params={"jwt": "unverified"}, follow_redirects=False).status_code == 400
+    state = begin(launch=True)
+    assert complete(state.removeprefix(sso.LAUNCH_STATE_PREFIX), "pilot_foreman").status_code == 400
+    launched = complete(state, "pilot_foreman")
+    assert launched.status_code == 303 and launched.headers["location"] == APP + "/my-work?oracle-sso=launched"
+    assert local_client.get(APP + "/api/me").json()["role"] == "foreman"
+    assert local_client.get(APP + "/api/erp/cost-transactions").status_code == 403
+    with monkeypatch.context() as different_domain:
+        different_domain.setenv("ORACLE_OIDC_DOMAIN", "https://other-domain.example.test")
+        assert local_client.get(APP + "/api/me").status_code == 401
+    assert complete(state, "pilot_foreman").status_code == 400
+
+    attempts_before_error = len(exchanges)
+    no_session = local_client.get(APP + sso.CALLBACK,
+        params={"state": begin(launch=True), "error": "login_required"}, follow_redirects=False)
+    assert no_session.status_code == 303 and no_session.headers["location"] == APP + "/oracle-launch-status"
+    assert len(exchanges) == attempts_before_error
+    assert auth_tokens.COOKIE_NAME not in no_session.headers["set-cookie"]
+
+    assert complete(begin(launch=True), "curtis.feitty").status_code == 303
     pending = local_client.get(APP + "/api/me")
     assert pending.json()["role"] == "pending"
     assert local_client.get(APP + "/api/entry/projects").status_code == 403

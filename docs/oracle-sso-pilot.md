@@ -1,9 +1,11 @@
 # Oracle single sign-on demonstration pilot
 
-The Oracle Quick Action opens CostBridge in a new tab. Every launch checks the
-Oracle identity session and exchanges a one-time authorization code on the
-server. The frontend verifies the resulting cookie before opening **My Work**.
-Oracle controls consent and additional sign-in prompts.
+The Oracle Quick Action opens CostBridge in a new tab. The portal launch requests
+an existing Oracle identity session with `prompt=none`. CostBridge exchanges a
+one-time authorization code on the server and verifies the signed Oracle JWTs.
+The browser verifies the resulting session cookie before opening **My Work**.
+If Oracle requires sign-in, account selection, or consent, the launch ends on a
+status page with instructions. Direct visits can use the regular sign-in flow.
 
 ## Oracle configuration
 
@@ -11,6 +13,11 @@ Use an isolated CostBridge deployment and database connected to the Fusion demo
 instance. In the associated Oracle Identity Domain, create a confidential
 application for this pilot and register the exact HTTPS callback
 `https://<costbridge-host>/api/auth/oracle-sso/callback`.
+
+This is a one-time setup per Fusion environment. A user with the identity
+domain's application administration permissions can do it directly. Once the
+application and launcher are configured, users can open CostBridge from Fusion
+with their existing identity session, subject to the domain's sign-in policy.
 
 - Enable Authorization Code and confirm support for PKCE S256 with the
   confidential client. The provider discovery must advertise S256.
@@ -20,8 +27,12 @@ application for this pilot and register the exact HTTPS callback
   the backend host's secret store as a mounted file.
 - Authorize the required Fusion Applications resource and record the exact scope
   and audience. Validate the delegated access token in the demo tenant for both
-  PPM and HCM. Use the customer-approved consent policy.
-- Match the configured issuer to Oracle discovery exactly. The pilot expects
+  PPM and HCM. Verify that the identity domain can honor a silent request for
+  the launch audience, including any consent required by tenant policy.
+- Use the tenant's identity domain URL for discovery and match the signed issuer
+  to the discovery `issuer` exactly. Oracle's default issuer can be shared across
+  tenants even though discovery and signing keys come from the specific domain.
+  The pilot expects
   Oracle's published `user_id` claim in both tokens, `sub_type=user` and
   `client_id` in the access token, and the configured Fusion scope in its `scope`
   claim. Confirm the signed identity claim that contains the Fusion username.
@@ -47,6 +58,7 @@ Set these backend variables and restart the pilot.
 | --- | --- |
 | `ORACLE_OIDC_ENABLED` | `1` |
 | `ORACLE_OIDC_APP_ORIGIN` | Exact public HTTPS origin, without a trailing slash |
+| `ORACLE_OIDC_DOMAIN` | HTTPS origin of the tenant's identity domain, where `/.well-known/openid-configuration` is served |
 | `ORACLE_OIDC_ISSUER` | Exact `issuer` from Oracle's OpenID discovery |
 | `ORACLE_OIDC_CLIENT_ID` | Registered OAuth client ID |
 | `ORACLE_OIDC_FUSION_SCOPE` and `ORACLE_OIDC_FUSION_AUDIENCE` | Verified Fusion resource scope and audience |
@@ -66,12 +78,20 @@ continue to match. Changes to an established link require an audited review.
 Authorize new SSO users through **Users & Roles**.
 
 Point **Open CostBridge** under **Projects → Project Costs** to the pilot
-`https://<costbridge-host>/api/auth/oracle-sso/start` URL. Confirm existing
+`https://<costbridge-host>/api/auth/oracle-sso/launch` URL with no query parameters.
+The interactive **Continue with Oracle Fusion** action uses `/start`. Confirm existing
 authentication and direct bookmarks on the rollout target before publishing the
 sandbox change. The session lasts at most as long as its delegated access token.
 Users can reopen CostBridge from Oracle when it ends. For this pilot, automatic
 sending has its own authorization. The browser's delegated token is never
 copied to the scheduler.
+
+Fusion also documents a **Secure Destination** option for registered external
+applications. That option delivers a different JWT. Before using it for
+CostBridge, confirm the expected issuer, application audience, verification
+keys, replay controls and whether the token can authorize the required PPM and
+HCM APIs as its subject. The portal launcher accepts the OAuth authorization
+code flow above. [Fusion Secure Destination](https://docs.oracle.com/en/cloud/saas/applications-common/faaqa/how-do-i-secure-an-integrated-third-party-application.html)
 
 ## Demo acceptance
 
