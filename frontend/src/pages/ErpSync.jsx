@@ -7,6 +7,7 @@ import ActivityHistory, { ActivityTime } from "@/components/ActivityHistory";
 import { formatScheduledTime, ProjectAutoSend } from "@/components/AutoSendSettings";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import OracleReference, { CopyReference, oracleReference } from "@/components/OracleReference";
+import { LatestOracleSync, OracleSyncResultDialog, PULL_ENTITIES, PULL_LABELS } from "@/components/OracleSyncResults";
 import NonlaborSetup, { useNonlaborSettings } from "@/components/NonlaborSetup";
 import CostStatusBadge from "@/components/CostStatusBadge";
 import { useApp } from "@/context/AppContext";
@@ -15,7 +16,6 @@ import { Empty, Field, Loading, PageHeader, SearchField, Sel, StatusBadge } from
 import { LoadingPanel, PageLoading } from "@/components/LoadingState";
 import { errMsg, today, usd, useApi } from "@/lib/api";
 
-const ENTITIES = [["projects", "Projects"], ["tasks", "Tasks / WBS"], ["employees", "Workers (HCM)"], ["project_team_members", "Project Teams (PPM)"], ["items", "Item costs"], ["budgets", "Budget versions"]];
 const COST_COMPARISON_FIELDS = [["PersonNumber", "Worker number"], ["NonlaborResource", "Equipment"],
   ["InventoryItemNumber", "Material"], ["Quantity", "Quantity"], ["ExpenditureItemDate", "Expenditure date"]];
 
@@ -53,6 +53,9 @@ export default function ErpSync() {
   const [batches, setBatches] = useState([]);
   const [batchesLoaded, setBatchesLoaded] = useState(false);
   const batchesRef = useRef([]);
+  const [selectedPull, setSelectedPull] = useState(null);
+  const [olderHistory, setOlderHistory] = useState(null);
+  const { pending: olderPending, run: runOlder } = usePendingAction();
   const lastAutoCheck = useRef(0);
   const [filter, setFilter] = useState(() => new URLSearchParams(window.location.search).get("status") === "error" ? "error" : "");
   const currentFilter = useRef(filter);
@@ -80,6 +83,12 @@ export default function ErpSync() {
   const [awardForm, setAwardForm] = useState({ project_number: "", task_number: "", award_number: "", funding_source: "" });
   const [buForm, setBuForm] = useState({ business_unit_name: "", transaction_source: "External Time Entry System", labor_document: "Timecard", labor_document_entry: "Straight Time", currency: "USD", default_expenditure_org: "" });
 
+  const showBatches = useCallback((rows) => {
+    batchesRef.current = rows;
+    setBatches(rows);
+    setBatchesLoaded(true);
+  }, []);
+
   const load = useCallback(async (knownBatches = null, includeSetup = true) => {
     if (currentFilter.current !== filter) return false;
     const version = ++loadVersion.current;
@@ -88,11 +97,7 @@ export default function ErpSync() {
     const commit = (response, apply) => response.then(({ data }) => { if (isCurrent()) apply(data); });
     const results = await Promise.allSettled([
       commit(api.get("/erp/status"), setSt),
-      knownBatches ? null : commit(api.get("/erp/batches"), (rows) => {
-        batchesRef.current = rows;
-        setBatches(rows);
-        setBatchesLoaded(true);
-      }),
+      knownBatches ? null : commit(api.get("/erp/batches"), showBatches),
       commit(api.get("/erp/cost-transactions", { params: filter ? { status: filter } : {} }), (rows) => {
         setCosts(rows);
         setLoadedFilter(filter);
@@ -107,13 +112,9 @@ export default function ErpSync() {
     if (!isCurrent()) return false;
     const failure = results.find((result) => result.status === "rejected");
     if (failure) throw failure.reason;
-    if (knownBatches) {
-      batchesRef.current = knownBatches;
-      setBatches(knownBatches);
-      setBatchesLoaded(true);
-    }
+    if (knownBatches) showBatches(knownBatches);
     return true;
-  }, [api, filter]);
+  }, [api, filter, showBatches]);
   useEffect(() => {
     let active = true;
     setLoadError(null);
@@ -121,6 +122,15 @@ export default function ErpSync() {
     return () => { active = false; };
   }, [load, loadRetry]);
   const retryLoad = () => setLoadRetry((attempt) => attempt + 1);
+  const currentBatchIds = new Set(batches.map((batch) => batch.id));
+  const batchHistory = [...batches, ...(olderHistory?.rows || []).filter((batch) => !currentBatchIds.has(batch.id))];
+  const hasOlderBatches = olderHistory ? olderHistory.hasMore : batches.length >= 200;
+  const loadOlderBatches = () => runOlder("history", async () => {
+    try {
+      const { data } = await api.get("/erp/batches", { params: { before: batchHistory.at(-1).id } });
+      setOlderHistory({ rows: [...batchHistory, ...data], hasMore: data.length === 200 });
+    } catch (error) { toast.error(errMsg(error)); }
+  });
 
   const query = referenceSearch.trim().toLowerCase();
   const searchKey = JSON.stringify([filter, query]);
@@ -159,7 +169,7 @@ export default function ErpSync() {
     return () => controller.abort();
   }, [api, previewOpen, previewKey, previewRetry, pushScope]);
   const activePreview = pushPreview?.key === previewKey ? pushPreview : null;
-  const selectedBatch = batches.find((batch) => batch.id === selectedBatchId);
+  const selectedBatch = batchHistory.find((batch) => batch.id === selectedBatchId);
   const batchProgress = selectedBatch ? JSON.stringify([selectedBatch.status, selectedBatch.ok,
     selectedBatch.failed, selectedBatch.count, selectedBatch.finished_at]) : "";
   useEffect(() => {
@@ -184,7 +194,14 @@ export default function ErpSync() {
   };
   const run = (fn, okMsg) => runSetup("setup", () => request(fn, okMsg, true));
   const test = () => run(() => api.post("/erp/test"), (d) => (d.ok ? "Connection OK" : `Connection failed (${d.status}) ${d.message}`));
-  const sync = (entities) => run(() => api.post("/erp/sync", { entities }), () => "Sync started - progress shows in the batch log below");
+  const sync = (entities) => runSetup("sync", async () => {
+    try {
+      const { data } = await api.post("/erp/sync", { entities });
+      const started = new Set(data.map((batch) => batch.id));
+      showBatches([...data, ...batchesRef.current.filter((batch) => !started.has(batch.id))]);
+      toast.success("Sync started. See Latest Oracle sync results below.");
+    } catch (error) { toast.error(errMsg(error)); }
+  });
   const running = batches.some((b) => b.status === "running");
   const pushing = batches.some((b) => b.direction === "push" && b.status === "running" && !b.auto_send_run_id);
   const checkBatches = batches.filter((b) => b.direction === "check" && b.status === "running");
@@ -203,17 +220,21 @@ export default function ErpSync() {
         const version = loadVersion.current;
         const { data } = await api.get("/erp/batches");
         if (cancelled || loadVersion.current !== version) return;
-        const finished = batchesRef.current.filter((b) => b.status === "running")
+        const previousRunning = batchesRef.current.filter((b) => b.status === "running");
+        const finished = previousRunning
           .map((b) => data.find((next) => next.id === b.id))
           .filter((b) => b && b.status !== "running");
-        if (!await load(data, false) || cancelled) return;
+        const costProgress = previousRunning.some((b) => b.direction !== "pull") ||
+          data.some((b) => b.status === "running" && b.direction !== "pull");
+        if (costProgress) {
+          if (!await load(data, false) || cancelled) return;
+        } else showBatches(data);
         failures = 0;
-        if (finished.some((b) => b.direction === "pull")) reloadMaster();
-        finished.forEach((b) => {
+        if (finished.some((b) => b.direction === "pull" && b.status === "success")) reloadMaster();
+        finished.filter((b) => b.direction !== "pull").forEach((b) => {
           const message = b.direction === "push"
             ? `Oracle push finished: ${b.ok || 0}/${b.count} accepted${b.failed ? `, ${b.failed} failed — see cost transactions` : ""}`
-            : b.direction === "check" ? `Oracle status checked: ${b.ok || 0}/${b.count} results verified${b.failed ? `, ${b.failed} unavailable` : ""}. No costs were resent.`
-            : `${b.entity} sync ${b.status}`;
+            : `Oracle status checked: ${b.ok || 0}/${b.count} results verified${b.failed ? `, ${b.failed} unavailable` : ""}. No costs were resent.`;
           if (b.status === "success") toast.success(message);
           else toast.error(b.error || message);
         });
@@ -228,7 +249,7 @@ export default function ErpSync() {
     };
     timer = setTimeout(poll, 4000);
     return () => { cancelled = true; clearTimeout(timer); };
-  }, [running, api, load, reloadMaster]);
+  }, [running, api, load, reloadMaster, showBatches]);
   const push = (ids) => runSend("push", () => request(() => ids ? api.post("/erp/push", { cost_ids: ids }) : api.post("/erp/push"), (d) => d.count
     ? `Oracle push started for ${d.count} cost lines — progress shows below` : "No queued cost lines to push"));
   const retryErrors = (ids) => runSend("retry", () => request(() => api.post("/erp/push", { retry_errors: true, ...(ids ? { cost_ids: ids } : {}) }),
@@ -305,9 +326,9 @@ export default function ErpSync() {
           <div className="cb-eyebrow mb-3">Pull master data</div>
           <div className="mb-3 text-xs text-muted-foreground">Sync Projects, Workers and Project Teams together. Team membership is resolved by Oracle PersonId to the HCM PersonNumber.</div>
           <div className="flex flex-wrap gap-2">
-            {ENTITIES.map(([k, l]) => <Button key={k} size="sm" variant="outline" disabled={!st.connected || !admin || busy || running} onClick={() => sync([k])} data-testid={`erp-sync-${k}-btn`}>{l}</Button>)}
+            {PULL_ENTITIES.map(([k, l]) => <Button key={k} size="sm" variant="outline" disabled={!st.connected || !admin || busy || running} onClick={() => sync([k])} data-testid={`erp-sync-${k}-btn`}>{l}</Button>)}
           </div>
-          <Button className="mt-3" size="sm" disabled={!st.connected || !admin || busy || running} onClick={() => sync(ENTITIES.map(([k]) => k))} data-testid="erp-sync-master-data-btn">
+          <Button className="mt-3" size="sm" disabled={!st.connected || !admin || busy || running} onClick={() => sync(PULL_ENTITIES.map(([k]) => k))} data-testid="erp-sync-master-data-btn">
             <DownloadCloud className="mr-1.5 h-4 w-4" />Sync all
           </Button>
         </div>
@@ -332,6 +353,8 @@ export default function ErpSync() {
           <p className="mt-2 text-xs text-muted-foreground">Status checks are read-only. The sending worker can check recent receipts in the background. Use Check Oracle status for an immediate update.</p>
         </div>
       </div>
+
+      <LatestOracleSync batches={batches} loading={!batchesLoaded} error={loadError} onRetry={retryLoad} onOpen={setSelectedPull} />
 
       <div className="mb-6 grid gap-4 xl:grid-cols-2">
         <section className="cb-card p-5" data-testid="erp-award-mapping-panel">
@@ -443,24 +466,30 @@ export default function ErpSync() {
         </div>
       )}
 
-      <h3 className="mb-3 text-base font-semibold md:text-lg">Batch log</h3>
+      <h3 id="erp-batch-history" className="mb-3 scroll-mt-20 text-base font-semibold md:text-lg">Batch log</h3>
       {!batchesLoaded && !loadError ? <LoadingPanel message="Loading batch history…" /> :
-        batches.length === 0 ? <Empty>No batches run yet.</Empty> : (
+        batchHistory.length === 0 ? <Empty>No batches run yet.</Empty> : (
         <div className="cb-card overflow-x-auto">
           <table className="w-full" data-testid="erp-batch-table">
-            <thead><tr><th className="cb-th">Started</th><th className="cb-th">Finished</th><th className="cb-th">Direction</th><th className="cb-th">Entity</th><th className="cb-th text-right">Records</th><th className="cb-th">Status</th><th className="cb-th">By</th><th className="cb-th">Error</th><th className="cb-th">Oracle references</th></tr></thead>
-            <tbody>{batches.map((b) => (
+            <thead><tr><th className="cb-th">Started</th><th className="cb-th">Finished</th><th className="cb-th">Direction</th><th className="cb-th">Entity</th><th className="cb-th text-right">Records</th><th className="cb-th">Status</th><th className="cb-th">By</th><th className="cb-th">Error</th><th className="cb-th">Details</th></tr></thead>
+            <tbody>{batchHistory.map((b) => (
               <tr key={b.id} className="cb-row"><td className="cb-td text-xs"><ActivityTime value={b.started_at} /></td>
                 <td className="cb-td text-xs"><ActivityTime value={b.finished_at} fallback={b.status === "running" ? "In progress" : "—"} /></td><td className="cb-td">{b.direction}</td>
-                <td className="cb-td">{b.entity}</td><td className="cb-td num text-right">{b.count}</td><td className="cb-td"><StatusBadge status={b.status} /></td>
+                <td className="cb-td">{b.direction === "pull" ? PULL_LABELS[b.entity] || b.entity : b.entity}</td><td className="cb-td num text-right">{b.count}</td><td className="cb-td"><StatusBadge status={b.status} /></td>
                 <td className="cb-td">{b.by}</td><td className="cb-td max-w-xs truncate text-xs text-destructive">{b.error}</td>
                 <td className="cb-td">{b.direction === "push" && b.count > 0
                   ? <button type="button" className="text-xs text-warning underline-offset-4 hover:underline" onClick={() => openBatch(b)} data-testid={`erp-batch-references-${b.id}`}>View cost lines</button>
-                  : <span className="text-muted-foreground">—</span>}</td></tr>
+                  : b.direction === "pull" && b.status === "success" && PULL_LABELS[b.entity]
+                    ? <button type="button" className="text-xs text-info underline-offset-4 hover:underline" onClick={() => setSelectedPull(b)}>View synced records</button>
+                    : <span className="text-muted-foreground">—</span>}</td></tr>
             ))}</tbody>
           </table>
         </div>
       )}
+      {hasOlderBatches && <Button variant="outline" size="sm" className="mt-3" disabled={!!olderPending} onClick={loadOlderBatches}>
+        {olderPending ? "Loading older batches…" : "Show older batches"}
+      </Button>}
+      <OracleSyncResultDialog api={api} batch={selectedPull} onClose={() => setSelectedPull(null)} />
       <Dialog open={previewOpen} onOpenChange={setPreviewOpen}>
         <DialogContent className="flex max-h-[90vh] flex-col sm:max-w-2xl">
           <DialogHeader><DialogTitle>Review costs to send</DialogTitle>

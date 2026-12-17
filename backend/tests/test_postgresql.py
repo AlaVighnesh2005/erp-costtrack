@@ -202,6 +202,43 @@ def test_erp_sync_upsert_preserves_master_ids(c, monkeypatch):
     assert updated["name"] == "Synced project"
 
 
+def test_pull_results_preserve_saved_records_by_batch(c, monkeypatch):
+    from backend import server
+
+    revision = "First"
+
+    class Adapter:
+        async def pull(self, entity):
+            assert entity == "projects"
+            return [{"number": f"PULL-{i:03d}", "name": f"{revision} {i}", "erp_id": 90000 + i}
+                    for i in range(101)] + [{"number": "PRJ-1042", "name": "Local conflict", "erp_id": 99000}]
+
+    monkeypatch.setattr(server, "oracle_creds", lambda member: ("sync-test-user", "fake-password"))
+    monkeypatch.setattr(server, "get_adapter", lambda **kwargs: Adapter())
+
+    def pull():
+        response = c["admin"].post("/erp/sync", {"entities": ["projects"]})
+        assert response.status_code == 200, response.text
+        return f"/erp/batches/{response.json()[0]['id']}/synced-records"
+
+    first = pull()
+    revision = "Second"
+    second = pull()
+    initial = c["admin"].get(first).json()
+    assert initial["total"] == 101
+    assert len(initial["records"]) == 100
+    assert initial["records"][0]["name"] == "First 0"
+    assert "erp_id" not in initial["records"][0]
+    assert c["cost_controller"].get(f"{first}?page=2").json()["records"][0]["name"] == "First 100"
+    assert c["admin"].get(second).json()["records"][0]["name"] == "Second 0"
+    first_id, second_id = (path.split("/")[3] for path in (first, second))
+    older = c["admin"].get("/erp/batches", params={"before": second_id}).json()
+    assert any(batch["id"] == first_id for batch in older)
+    assert all(batch["id"] != second_id for batch in older)
+    assert c["admin"].get(f"{first}?page=3").status_code == 404
+    assert c["foreman"].get(first).status_code == 403
+
+
 def test_auto_approval_inserts_parent_before_cost_lines(c, crew_b):
     settings = c["admin"].get("/settings").json()
     try:

@@ -34,6 +34,7 @@ from backend.cost_delivery import (
 from backend.delivery_jobs import keep_batch_alive, new_claim, owns_batch, recover_expired_batches, recover_push_lines
 from backend.oracle_policy import team_eligibility
 from backend.oracle_data import unique_records, sync_issue
+from backend.sync_results import COLUMNS as SYNC_RESULT_COLUMNS, PAGE_SIZE as SYNC_RESULT_PAGE_SIZE, save_pull_result
 from backend.oracle_scheduled_auth import configured_oracle_origin, sender_mode
 from backend.core import OracleDelegationEnded, delegated_oracle_adapter, oracle_password_login_enabled
 from backend.oracle_sso import router as oracle_sso_router
@@ -2435,6 +2436,7 @@ async def _process_sync(a, batches: list[dict]):
                         ))
                     await db.execute(update(tables.projects).where(tables.projects.c.number.in_(replaceable_projects))
                                      .values(roster_revision=read_revision))
+                    await save_pull_result(db, batch, rows)
                     await db.execute(update(tables.erp_batches).where(tables.erp_batches.c.id == batch["id"])
                                      .values(status="success", count=len(rows), finished_at=now_iso()))
                     continue
@@ -2463,6 +2465,7 @@ async def _process_sync(a, batches: list[dict]):
                         set_={key: statement.excluded[key] for key in documents[0]
                               if key != "id" and key not in keys and (key != "status" or any("status" in row for row in chunk))},
                     ))
+                await save_pull_result(db, batch, rows)
                 await db.execute(update(tables.erp_batches).where(tables.erp_batches.c.id == batch["id"])
                                  .values(status="success", count=len(rows), finished_at=now_iso(),
                                          error=f"{len(clashes)} key conflicts with local records - see Master Data" if clashes else None))
@@ -3276,9 +3279,35 @@ async def _prepare_cost_payload_for_oracle(payload: dict, *, labor_check: list |
 
 
 @api.get("/erp/batches")
-async def erp_batches(member: dict = Depends(require_role(*ERP_ROLES))):
+async def erp_batches(before: str | None = Query(None, max_length=128), member: dict = Depends(require_role(*ERP_ROLES))):
     await recover_expired_batches(database=db)
-    return [_batch_view(row) for row in await db.all(select(tables.erp_batches).order_by(tables.erp_batches.c['started_at'].desc()).limit(200))]
+    batch = tables.erp_batches
+    started = func.coalesce(batch.c.started_at, "")
+    query = select(batch).order_by(started.desc(), batch.c.id.desc()).limit(200)
+    if before:
+        anchor = await db.one(select(batch.c.started_at).where(batch.c.id == before))
+        if not anchor:
+            raise HTTPException(404, "Batch history changed. Refresh the page and try again.")
+        date = anchor["started_at"] or ""
+        query = query.where(or_(started < date, and_(started == date, batch.c.id < before)))
+    return [_batch_view(row) for row in await db.all(query)]
+
+
+@api.get("/erp/batches/{batch_id}/synced-records")
+async def erp_synced_records(batch_id: str, page: int = Query(1, ge=1, le=2147483647),
+                             member: dict = Depends(require_role(*ERP_ROLES))):
+    batch = tables.erp_batches
+    pages = tables.erp_pull_result_pages
+    result = await db.one(select(batch.c.entity, batch.c.count, pages.c.records)
+        .select_from(batch.outerjoin(pages, and_(pages.c.batch_id == batch.c.id, pages.c.page == page)))
+        .where(batch.c.id == batch_id, batch.c.direction == "pull", batch.c.status == "success"))
+    if not result or result["entity"] not in SYNC_RESULT_COLUMNS:
+        raise HTTPException(404, "Completed data pull not found")
+    total = result["count"] or 0
+    if page > 1 and (page - 1) * SYNC_RESULT_PAGE_SIZE >= total:
+        raise HTTPException(404, "Synced records page not found")
+    return {"columns": SYNC_RESULT_COLUMNS[result["entity"]], "records": result["records"],
+            "total": total, "page_size": SYNC_RESULT_PAGE_SIZE}
 
 
 def _batch_view(row):

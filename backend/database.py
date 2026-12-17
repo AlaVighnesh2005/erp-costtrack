@@ -136,6 +136,9 @@ Table("erp_batches", metadata, identity(), Column("direction", Text, nullable=Fa
       Column("started_at", Text), Column("finished_at", Text), Column("by", Text), Column("status", Text),
       Column("count", Integer), Column("ok", Integer), Column("failed", Integer), Column("error", Text),
       Column("worker_id", Text), Column("lease_until", Text), Column("auto_send_run_id", Text))
+Table("erp_pull_result_pages", metadata,
+      Column("batch_id", Text, ForeignKey("erp_batches.id", ondelete="CASCADE"), primary_key=True),
+      Column("page", Integer, primary_key=True), Column("records", JSONB, nullable=False))
 Table("erp_auto_send_projects", metadata,
       Column("project_number", Text, ForeignKey("projects.number", ondelete="CASCADE"), primary_key=True),
       Column("enabled", Boolean, nullable=False), Column("time_zone", Text, nullable=False),

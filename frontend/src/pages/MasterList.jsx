@@ -49,7 +49,7 @@ export default function MasterList() {
   const units = [...new Set(master.projects.map((row) => row.client).filter(Boolean))].sort().map((name) => ({ value: name, label: name }));
   const unit = byUnit && units.some((row) => row.value === pickedUnit) ? pickedUnit : "";
   const newRecord = { status: "Active", ...(unit ? { business_unit_name: unit } : {}) };
-  const [f, setF] = useState({ q: "", status: "", source: "" });
+  const [f, setF] = useState(() => ({ q: "", status: "", source: params.get("source") === "erp" ? "erp" : "" }));
   const [rec, setRec] = useState(null);
   const [showHistory, setShowHistory] = useState(false);
   const [bulk, setBulk] = useState(false);

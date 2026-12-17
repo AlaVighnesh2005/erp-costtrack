@@ -12,7 +12,10 @@ jest.mock("@/context/AppContext", () => ({
   useApp: () => ({ me: { role: "admin" }, master: {}, reloadMaster: mockReloadMaster }),
 }));
 jest.mock("sonner", () => ({ toast: { success: jest.fn(), error: jest.fn() } }));
-jest.mock("react-router-dom", () => ({ useLocation: () => ({ search: "" }) }));
+jest.mock("react-router-dom", () => ({
+  useLocation: () => ({ search: "" }),
+  Link: ({ to, children, ...props }) => <a href={to} {...props}>{children}</a>,
+}));
 
 let host, root, batch, complete;
 const previewLines = Array.from({ length: 5 }, (_, index) => ({ id: `line-${index}`, ref: `CB-${index}`, work_date: "2026-11-13" }));
@@ -105,6 +108,41 @@ test("slow polling never overlaps or reloads setup mappings", async () => {
   expect(mockApi.get.mock.calls.map(([url]) => url)).toEqual([
     "/erp/batches", "/erp/status", "/erp/cost-transactions",
   ]);
+});
+
+test("a pull shows progress without loading costs and opens the records for the selected batch", async () => {
+  const originalGet = mockApi.get.getMockImplementation();
+  mockApi.get.mockImplementation(async (url, config) => {
+    if (url === "/erp/batches" && batch) return { data: [{ ...batch, status: complete ? "success" : "running", count: complete ? 101 : 0 }] };
+    if (url === "/erp/batches/pull-1/synced-records") return { data: {
+      columns: [["number", "Project #"], ["name", "Project"]], total: 101, page_size: 100,
+      records: [{ number: config.params.page === 1 ? "PRJ-001" : "PRJ-101", name: "Synced project" }],
+    } };
+    return originalGet(url, config);
+  });
+  mockApi.post.mockImplementation(async () => {
+    batch = { id: "pull-1", direction: "pull", entity: "projects", status: "running", count: 0 };
+    return { data: [batch] };
+  });
+  await act(async () => root.render(<ErpSync />));
+  mockApi.get.mockClear();
+  await act(async () => host.querySelector('[data-testid="erp-sync-projects-btn"]').click());
+  expect(mockApi.post).toHaveBeenCalledWith("/erp/sync", { entities: ["projects"] });
+  expect(host.querySelector('[aria-label="View synced records for Projects"]')).toBeNull();
+  expect(mockApi.get).not.toHaveBeenCalled();
+
+  complete = true;
+  await act(async () => { jest.advanceTimersByTime(4000); });
+  expect(mockApi.get.mock.calls.map(([url]) => url)).toEqual(["/erp/batches"]);
+  expect(mockReloadMaster).toHaveBeenCalledTimes(1);
+  expect(host.textContent).toContain("101 records saved");
+
+  await act(async () => host.querySelector('[aria-label="View synced records for Projects"]').click());
+  expect(document.querySelector('[data-testid="erp-pull-records-table"]').textContent).toContain("PRJ-001");
+  expect(document.querySelector('[href="/master/projects?source=erp"]')).not.toBeNull();
+  await act(async () => Array.from(document.querySelectorAll('[role="dialog"] button'))
+    .find((button) => button.textContent === "Next").click());
+  expect(document.querySelector('[data-testid="erp-pull-records-table"]').textContent).toContain("PRJ-101");
 });
 
 test("failed lines are retried explicitly without changing the normal push request", async () => {
